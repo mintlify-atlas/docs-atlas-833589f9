@@ -1,0 +1,142 @@
+{
+  "projectType": "saas",
+  "projectName": "Bitácora Operativa",
+  "projectDescription": "Web application for recording, publishing and querying operational events with inventory integration, technical locations, equipment management, and operational classification.",
+  "theme": "linden",
+  "primaryColor": "#1e40af",
+  "lightColor": "#3b82f6",
+  "darkColor": "#1e3a8a",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/operational-log",
+              "features/inventory-management",
+              "features/equipment-locations",
+              "features/external-references",
+              "features/pm-matrix",
+              "features/user-management"
+            ]
+          },
+          {
+            "group": "User Guides",
+            "pages": [
+              "guides/creating-entries",
+              "guides/managing-attachments",
+              "guides/inventory-import",
+              "guides/roles-permissions",
+              "guides/configuration"
+            ]
+          },
+          {
+            "group": "Administration",
+            "pages": [
+              "admin/system-configuration",
+              "admin/catalog-management",
+              "admin/data-cleanup",
+              "admin/maintenance"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "api/overview",
+              "api/authentication",
+              "api/rate-limiting"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/entries",
+              "api/catalogs",
+              "api/inventory",
+              "api/locations-equipment",
+              "api/external-systems",
+              "api/attachments",
+              "api/pm-matrix",
+              "api/users-roles"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Deployment",
+        "groups": [
+          {
+            "group": "Setup",
+            "pages": [
+              "deployment/requirements",
+              "deployment/environment",
+              "deployment/database"
+            ]
+          },
+          {
+            "group": "Production",
+            "pages": [
+              "deployment/production-checklist",
+              "deployment/optimization",
+              "deployment/updates",
+              "deployment/troubleshooting"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Operational event log with draft/publish workflow",
+    "Network inventory (NMS/EMS) with detailed element types (node, link, service, tunnel)",
+    "SAP-like technical locations and equipment management",
+    "External reference integration with regex validation",
+    "PM matrix (work order and activity classification)",
+    "Role-based access control (admin/operator)",
+    "CSV import rules with execution tracking",
+    "Rich text editor with image attachments",
+    "Public timeline and entry detail views",
+    "Rate limiting and CSRF protection"
+  ],
+  "publicApiSurface": [
+    "GET /api/v1/entradas - List operational entries",
+    "GET /api/v1/entradas/{id} - Get entry details",
+    "POST /api/v1/entradas - Create new entry (auth required)",
+    "PUT /api/v1/entradas/{id} - Update entry (auth required)",
+    "DELETE /api/v1/entradas/{id} - Delete entry (auth required)",
+    "POST /api/v1/entradas/{id}/publicar - Publish entry (auth required)",
+    "POST /api/v1/entradas/{id}/despublicar - Unpublish entry (auth required)",
+    "GET /api/v1/catalogos/criterios - List criteria catalog",
+    "GET /api/v1/catalogos/impactos - List impact catalog",
+    "GET /api/v1/catalogos/pm/ordenes - List PM work orders",
+    "GET /api/v1/catalogos/pm/actividades - List PM activities",
+    "GET /api/v1/catalogos/pm/matriz - Get PM matrix",
+    "GET /api/v1/sistemas-externos - List external systems",
+    "GET /api/v1/inventario/elementos - List inventory elements",
+    "GET /api/v1/ubicaciones - List technical locations",
+    "GET /api/v1/equipos - List equipment",
+    "POST /api/v1/adjuntos/imagen - Upload image attachment (auth required)",
+    "POST /api/v1/adjuntos/archivo - Upload file attachment (auth required)",
+    "DELETE /api/v1/adjuntos/{id} - Delete attachment (auth required)",
+    "GET /api/v1/dashboard/resumen - Dashboard summary (auth required)",
+    "php artisan migrate - Run database migrations",
+    "php artisan db:seed - Seed database with initial data",
+    "php artisan adjuntos:cleanup - Clean up temporary attachments",
+    "php artisan imports:cleanup - Clean up import files"
+  ]
+}
