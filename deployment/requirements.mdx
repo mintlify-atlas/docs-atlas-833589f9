@@ -1,0 +1,214 @@
+---
+title: 'System Requirements'
+description: 'Required software and extensions for running Bitácora Operativa'
+---
+
+## Overview
+
+Bitácora Operativa is built on Laravel 10 (backend) and Vue 3 (frontend). Ensure your server meets all requirements before proceeding with installation.
+
+## Server Requirements
+
+### PHP Requirements
+
+<Note>
+  PHP 8.1 or higher is required to run Bitácora Operativa.
+</Note>
+
+**Required PHP Version:**
+- PHP 8.1 or higher
+
+**Required PHP Extensions:**
+
+The following PHP extensions must be installed and enabled:
+
+```bash
+php -m | grep -E "mysqlnd|opcache|pdo|xml|calendar|ctype|curl|dom|exif|ffi|fileinfo|ftp|gd|gettext|iconv|mbstring|mysqli|pdo_mysql|phar|posix|readline|shmop|simplexml|sockets|sysvmsg|sysvsem|sysvshm|tokenizer|xmlreader|xmlwriter|xsl|zip"
+```
+
+<Steps>
+  <Step title="Core Extensions">
+    - `mysqlnd` - MySQL native driver
+    - `opcache` - PHP opcode caching
+    - `pdo` - PHP Data Objects
+    - `pdo_mysql` - MySQL driver for PDO
+  </Step>
+  
+  <Step title="String & Data Processing">
+    - `mbstring` - Multibyte string support
+    - `xml` - XML parser
+    - `dom` - Document Object Model
+    - `simplexml` - SimpleXML
+    - `xmlreader` - XMLReader
+    - `xmlwriter` - XMLWriter
+    - `xsl` - XSL transformation
+  </Step>
+  
+  <Step title="Image Processing">
+    - `gd` - **Required** for image processing and attachment normalization
+    - `exif` - EXIF metadata reading
+  </Step>
+  
+  <Step title="File & Archive Handling">
+    - `fileinfo` - File information detection
+    - `zip` - ZIP archive support
+    - `phar` - PHP Archive support
+  </Step>
+  
+  <Step title="Other Extensions">
+    - `calendar` - Calendar conversion
+    - `ctype` - Character type checking
+    - `curl` - HTTP requests
+    - `ffi` - Foreign Function Interface
+    - `ftp` - FTP support
+    - `gettext` - Internationalization
+    - `iconv` - Character encoding conversion
+    - `mysqli` - MySQL improved extension
+    - `posix` - POSIX functions
+    - `readline` - Command-line editing
+    - `shmop` - Shared memory
+    - `sockets` - Socket support
+    - `sysvmsg` - System V message queues
+    - `sysvsem` - System V semaphores
+    - `sysvshm` - System V shared memory
+    - `tokenizer` - PHP tokenizer
+  </Step>
+</Steps>
+
+<Warning>
+  The **GD extension** is critical for processing image attachments. Images are normalized to PNG format upon upload.
+</Warning>
+
+### Database Requirements
+
+**MySQL 8.0 or higher**
+
+Bitácora Operativa requires MySQL 8.0 for:
+- JSON column support
+- Better performance with complex queries
+- Modern charset and collation support
+
+### Node.js Requirements
+
+**Node.js 20 or higher**
+
+Required for:
+- Building the Vue 3 frontend
+- Managing JavaScript dependencies via npm
+- Running Vite development server (dev only)
+
+```bash
+node --version  # Should be v20.x or higher
+npm --version   # Comes bundled with Node.js
+```
+
+### Composer
+
+**Composer 2.x**
+
+Required for managing PHP dependencies.
+
+```bash
+composer --version  # Should be 2.x
+```
+
+### Web Server
+
+One of the following web servers is required:
+
+**Nginx (Recommended)**
+- Better performance for static assets
+- Efficient handling of concurrent connections
+- Configuration example:
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+    root /path/to/bitacora-operativa/public;
+
+    add_header X-Frame-Options "SAMEORIGIN";
+    add_header X-Content-Type-Options "nosniff";
+
+    index index.php;
+
+    charset utf-8;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    error_page 404 /index.php;
+
+    location ~ \.php$ {
+        fastcgi_pass unix:/var/run/php/php8.1-fpm.sock;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}
+```
+
+**Apache**
+- Requires `mod_rewrite` enabled
+- `.htaccess` file included in Laravel's public directory
+- Ensure `AllowOverride All` is set for the document root
+
+```apache
+<VirtualHost *:80>
+    ServerName your-domain.com
+    DocumentRoot /path/to/bitacora-operativa/public
+
+    <Directory /path/to/bitacora-operativa/public>
+        AllowOverride All
+        Require all granted
+    </Directory>
+</VirtualHost>
+```
+
+## System Resources
+
+### Minimum Requirements
+
+- **CPU:** 2 cores
+- **RAM:** 2 GB
+- **Disk Space:** 5 GB (includes database growth)
+
+### Recommended for Production
+
+- **CPU:** 4+ cores
+- **RAM:** 4+ GB
+- **Disk Space:** 20+ GB (depends on attachment volume)
+- **Storage:** SSD for better database performance
+
+## Verification
+
+After installing all requirements, verify your environment:
+
+```bash
+# Check PHP version and extensions
+php -v
+php -m
+
+# Check composer
+composer --version
+
+# Check Node.js and npm
+node --version
+npm --version
+
+# Check MySQL
+mysql --version
+```
+
+## Next Steps
+
+<Card title="Environment Configuration" icon="gear" href="/deployment/environment">
+  Configure your .env file with database credentials and application settings
+</Card>

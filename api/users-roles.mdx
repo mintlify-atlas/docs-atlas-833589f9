@@ -1,0 +1,507 @@
+---
+title: 'Users & Roles Admin'
+description: 'Manage users and roles (Admin)'
+---
+
+## Overview
+
+These endpoints allow administrators to manage system users and roles.
+
+<Warning>
+  All endpoints in this section require **administrator** role authentication.
+</Warning>
+
+## List Users
+
+```http
+GET /api/v1/admin/usuarios
+```
+
+Retrieve all users with their roles and usage statistics.
+
+**Authentication**: Required (role: `administrador`)
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/admin/usuarios" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "nombre": "Juan Pérez",
+      "email": "juan.perez@example.com",
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z",
+      "roles": [
+        {
+          "id": 1,
+          "name": "administrador",
+          "guard_name": "web"
+        }
+      ],
+      "entradas_count": 45,
+      "adjuntos_count": 12,
+      "importaciones_red_count": 3,
+      "configuraciones_count": 5
+    },
+    {
+      "id": 2,
+      "nombre": "María López",
+      "email": "maria.lopez@example.com",
+      "activo": 1,
+      "roles": [
+        {
+          "id": 2,
+          "name": "operador",
+          "guard_name": "web"
+        }
+      ],
+      "entradas_count": 23,
+      "adjuntos_count": 8,
+      "importaciones_red_count": 0,
+      "configuraciones_count": 2
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  User ID
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  User's full name
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  User's email address
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  Active status (0 = inactive, 1 = active)
+</ResponseField>
+
+<ResponseField name="roles" type="array">
+  Array of roles assigned to the user
+</ResponseField>
+
+<ResponseField name="entradas_count" type="integer">
+  Number of entries created by this user
+</ResponseField>
+
+<ResponseField name="adjuntos_count" type="integer">
+  Number of attachments uploaded by this user
+</ResponseField>
+
+<ResponseField name="importaciones_red_count" type="integer">
+  Number of network imports performed by this user
+</ResponseField>
+
+<ResponseField name="configuraciones_count" type="integer">
+  Number of user configurations
+</ResponseField>
+
+## Create User
+
+```http
+POST /api/v1/admin/usuarios
+```
+
+Create a new user account.
+
+**Authentication**: Required (role: `administrador`)
+
+### Request Body
+
+<ParamField body="nombre" type="string" required>
+  User's full name
+</ParamField>
+
+<ParamField body="email" type="string" required>
+  User's email address (must be unique)
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  User's password (will be hashed)
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+<ParamField body="roles" type="array">
+  Array of role names to assign (e.g., ["operador", "invitado"])
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/admin/usuarios" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "nombre": "Carlos Rodríguez",
+    "email": "carlos.rodriguez@example.com",
+    "password": "SecurePassword123!",
+    "activo": 1,
+    "roles": ["operador"]
+  }'
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 5,
+    "nombre": "Carlos Rodríguez",
+    "email": "carlos.rodriguez@example.com",
+    "activo": 1,
+    "created_at": "2026-03-14T10:30:00.000000Z",
+    "updated_at": "2026-03-14T10:30:00.000000Z",
+    "roles": [
+      {
+        "id": 2,
+        "name": "operador",
+        "guard_name": "web"
+      }
+    ]
+  }
+}
+```
+
+## Update User
+
+```http
+PUT /api/v1/admin/usuarios/{id}
+```
+
+Update an existing user.
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField path="id" type="integer" required>
+  User ID
+</ParamField>
+
+### Request Body
+
+<ParamField body="nombre" type="string">
+  User's full name
+</ParamField>
+
+<ParamField body="email" type="string">
+  User's email address
+</ParamField>
+
+<ParamField body="password" type="string">
+  New password (optional, only include to change password)
+</ParamField>
+
+<ParamField body="activo" type="integer">
+  Active status (0 or 1)
+</ParamField>
+
+<ParamField body="roles" type="array">
+  Array of role names to assign
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X PUT "https://your-domain.com/api/v1/admin/usuarios/5" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "nombre": "Carlos Rodríguez M.",
+    "roles": ["operador", "invitado"]
+  }'
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 5,
+    "nombre": "Carlos Rodríguez M.",
+    "email": "carlos.rodriguez@example.com",
+    "activo": 1,
+    "roles": [
+      {
+        "id": 2,
+        "name": "operador",
+        "guard_name": "web"
+      },
+      {
+        "id": 3,
+        "name": "invitado",
+        "guard_name": "web"
+      }
+    ]
+  }
+}
+```
+
+### Last Administrator Protection
+
+<Warning>
+  The system prevents deactivating or removing the administrator role from the last active administrator.
+</Warning>
+
+**Error Response**:
+```json
+{
+  "message": "Debe existir al menos un administrador activo."
+}
+```
+
+## Delete User
+
+```http
+DELETE /api/v1/admin/usuarios/{id}
+```
+
+Delete a user account.
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField path="id" type="integer" required>
+  User ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X DELETE "https://your-domain.com/api/v1/admin/usuarios/5" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+**HTTP Status**: `204 No Content`
+
+### Deletion Restrictions
+
+<Warning>
+  Users cannot be deleted if:
+  - They are the last active administrator
+  - They have created entries
+  - They have uploaded attachments
+  - They have performed network imports
+  - They have user configurations
+</Warning>
+
+**Error Response** (user has history):
+```json
+{
+  "message": "No se puede eliminar porque tiene historial."
+}
+```
+
+**Error Response** (last admin):
+```json
+{
+  "message": "No se puede eliminar el último administrador activo."
+}
+```
+
+## List Roles
+
+```http
+GET /api/v1/admin/roles
+```
+
+Retrieve all available roles in the system.
+
+**Authentication**: Required (role: `administrador`)
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/admin/roles" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "name": "administrador",
+      "guard_name": "web",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-01-01T00:00:00.000000Z"
+    },
+    {
+      "id": 2,
+      "name": "operador",
+      "guard_name": "web",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-01-01T00:00:00.000000Z"
+    },
+    {
+      "id": 3,
+      "name": "invitado",
+      "guard_name": "web",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-01-01T00:00:00.000000Z"
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Role ID
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Role name
+</ResponseField>
+
+<ResponseField name="guard_name" type="string">
+  Guard name (typically "web")
+</ResponseField>
+
+## Role Descriptions
+
+| Role | Description | Permissions |
+|------|-------------|-------------|
+| `administrador` | Full system access | All endpoints, manage users, manage configuration |
+| `operador` | Content management | Create/edit/publish entries, upload attachments |
+| `invitado` | Read-only access | View published entries only |
+
+## User Management Workflow
+
+### Creating a New Operator
+
+```javascript
+// 1. Get available roles
+const rolesResponse = await fetch('/api/v1/admin/roles', {
+  headers: { 'X-XSRF-TOKEN': csrfToken }
+});
+const roles = await rolesResponse.json();
+
+// 2. Create user with operador role
+const newUser = await fetch('/api/v1/admin/usuarios', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    nombre: 'Ana Martínez',
+    email: 'ana.martinez@example.com',
+    password: 'SecurePassword123!',
+    activo: 1,
+    roles: ['operador']
+  })
+});
+
+const userData = await newUser.json();
+console.log('User created:', userData.data);
+```
+
+### Promoting User to Administrator
+
+```javascript
+// Add administrador role to existing user
+await fetch('/api/v1/admin/usuarios/5', {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    roles: ['administrador', 'operador'] // Can have multiple roles
+  })
+});
+```
+
+### Deactivating a User
+
+```javascript
+// Deactivate instead of deleting to preserve history
+await fetch('/api/v1/admin/usuarios/5', {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    activo: 0
+  })
+});
+```
+
+## Best Practices
+
+### Password Management
+
+- Enforce strong password requirements in your frontend
+- Passwords are automatically hashed using Laravel's bcrypt
+- Only include `password` field when creating a new user or changing password
+- Omit `password` field to keep existing password unchanged
+
+### Role Assignment
+
+- Users can have multiple roles
+- Most users should have only one primary role
+- Administrator + Operator combination is common for senior staff
+- Always ensure at least one active administrator exists
+
+### Deletion vs Deactivation
+
+**Deactivate** (recommended):
+```javascript
+{ "activo": 0 }
+```
+
+**Delete** (only if no history):
+```javascript
+DELETE /api/v1/admin/usuarios/{id}
+```
+
+Deactivation is preferred because:
+- Preserves audit trail
+- Maintains data integrity
+- Can be reversed
+- Protects historical entries
+
+### Audit Trail
+
+Monitor user activity using the count fields:
+
+```javascript
+const users = await fetch('/api/v1/admin/usuarios').then(r => r.json());
+
+// Find inactive users with no activity
+const inactiveUsers = users.data.filter(u => 
+  u.entradas_count === 0 && 
+  u.adjuntos_count === 0 && 
+  !u.activo
+);
+
+// Safe to delete
+for (const user of inactiveUsers) {
+  await fetch(`/api/v1/admin/usuarios/${user.id}`, {
+    method: 'DELETE',
+    headers: { 'X-XSRF-TOKEN': csrfToken }
+  });
+}
+```

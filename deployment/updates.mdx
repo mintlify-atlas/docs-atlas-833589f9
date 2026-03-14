@@ -1,0 +1,540 @@
+---
+title: 'Updates and Maintenance'
+description: 'Update and maintain Bitácora Operativa in production'
+---
+
+## Overview
+
+This guide covers updating Bitácora Operativa in production, including code updates, dependency management, database migrations, and cache refreshing.
+
+## Update Workflow
+
+### Standard Update Process
+
+<Steps>
+  <Step title="Update code">
+    Pull the latest code from your repository:
+    
+    ```bash
+    cd /path/to/bitacora-operativa
+    git pull origin main
+    ```
+    
+    Or deploy via your CI/CD pipeline.
+  </Step>
+  
+  <Step title="Install updated dependencies">
+    Update PHP dependencies:
+    ```bash
+    composer install --no-dev --optimize-autoloader
+    ```
+    
+    Update Node.js dependencies:
+    ```bash
+    npm ci
+    ```
+    
+    <Note>
+      Only run these if `composer.json` or `package.json` changed. Check with:
+      ```bash
+      git diff HEAD@{1} composer.json package.json
+      ```
+    </Note>
+  </Step>
+  
+  <Step title="Rebuild frontend assets">
+    ```bash
+    npm run build
+    ```
+    
+    This compiles the Vue 3 SPA with latest changes and optimizations.
+  </Step>
+  
+  <Step title="Run database migrations">
+    ```bash
+    php artisan migrate --force
+    ```
+    
+    <Warning>
+      The `--force` flag is required when `APP_ENV=production`.
+    </Warning>
+    
+    This applies any new database schema changes. If no new migrations exist, this command is safe to run (it will do nothing).
+  </Step>
+  
+  <Step title="Clear and rebuild caches">
+    ```bash
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    php artisan event:cache
+    ```
+    
+    This ensures configuration, routes, and views reflect the latest code.
+  </Step>
+  
+  <Step title="Reload PHP-FPM (if using OPcache)">
+    ```bash
+    sudo systemctl reload php8.1-fpm
+    ```
+    
+    This clears OPcache and loads the new code.
+    
+    <Note>
+      `reload` is graceful and doesn't drop active connections. Use `restart` only if necessary.
+    </Note>
+  </Step>
+</Steps>
+
+### Complete Update Script
+
+Create `/path/to/bitacora-operativa/update.sh`:
+
+```bash
+#!/bin/bash
+set -e
+
+APP_DIR="/path/to/bitacora-operativa"
+PHP_VERSION="8.1"
+
+echo "[$(date)] Starting update process..."
+
+cd "$APP_DIR"
+
+echo "[$(date)] Pulling latest code..."
+git pull origin main
+
+echo "[$(date)] Installing dependencies..."
+composer install --no-dev --optimize-autoloader
+npm ci
+
+echo "[$(date)] Building frontend..."
+npm run build
+
+echo "[$(date)] Running migrations..."
+php artisan migrate --force
+
+echo "[$(date)] Clearing caches..."
+php artisan optimize:clear
+
+echo "[$(date)] Rebuilding caches..."
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan event:cache
+
+echo "[$(date)] Reloading PHP-FPM..."
+sudo systemctl reload php${PHP_VERSION}-fpm
+
+echo "[$(date)] Update complete!"
+```
+
+Make it executable:
+```bash
+chmod +x /path/to/bitacora-operativa/update.sh
+```
+
+Run updates:
+```bash
+./update.sh
+```
+
+## Zero-Downtime Deployment
+
+### Using Symlinks
+
+For zero-downtime deployments, use a symlink strategy:
+
+<Steps>
+  <Step title="Directory structure">
+    ```
+    /var/www/bitacora/
+    ├── releases/
+    │   ├── 2026-03-14-120000/
+    │   ├── 2026-03-13-180000/
+    │   └── 2026-03-12-150000/
+    ├── current -> releases/2026-03-14-120000/
+    └── shared/
+        ├── storage/
+        └── .env
+    ```
+    
+    - `releases/`: Each deployment creates a timestamped directory
+    - `current`: Symlink to active release
+    - `shared/`: Persistent data (storage, .env)
+  </Step>
+  
+  <Step title="Deploy new release">
+    ```bash
+    TIMESTAMP=$(date +%Y-%m-%d-%H%M%S)
+    RELEASE_DIR="/var/www/bitacora/releases/$TIMESTAMP"
+    
+    # Clone/copy code to new release directory
+    git clone https://github.com/your-org/bitacora.git "$RELEASE_DIR"
+    cd "$RELEASE_DIR"
+    
+    # Link shared resources
+    rm -rf storage .env
+    ln -s /var/www/bitacora/shared/storage storage
+    ln -s /var/www/bitacora/shared/.env .env
+    
+    # Install dependencies
+    composer install --no-dev --optimize-autoloader
+    npm ci
+    npm run build
+    
+    # Run migrations
+    php artisan migrate --force
+    
+    # Optimize
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    php artisan event:cache
+    ```
+  </Step>
+  
+  <Step title="Switch to new release">
+    ```bash
+    # Atomic symlink switch
+    ln -sfn "$RELEASE_DIR" /var/www/bitacora/current
+    
+    # Reload PHP-FPM
+    sudo systemctl reload php8.1-fpm
+    ```
+  </Step>
+  
+  <Step title="Cleanup old releases">
+    ```bash
+    # Keep last 3 releases
+    cd /var/www/bitacora/releases
+    ls -t | tail -n +4 | xargs rm -rf
+    ```
+  </Step>
+</Steps>
+
+### Using Laravel Envoy
+
+For automated deployments, consider [Laravel Envoy](https://laravel.com/docs/10.x/envoy):
+
+```bash
+composer require laravel/envoy --dev
+```
+
+**Envoy.blade.php:**
+```blade
+@servers(['production' => 'user@your-server.com'])
+
+@task('deploy', ['on' => 'production'])
+    cd /var/www/bitacora/current
+    git pull origin main
+    composer install --no-dev --optimize-autoloader
+    npm ci
+    npm run build
+    php artisan migrate --force
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    php artisan event:cache
+    sudo systemctl reload php8.1-fpm
+@endtask
+```
+
+Deploy:
+```bash
+envoy run deploy
+```
+
+## Database Migration Strategies
+
+### Safe Migration Practices
+
+<Warning>
+  Always backup your database before running migrations in production.
+</Warning>
+
+<Steps>
+  <Step title="Backup database">
+    ```bash
+    mysqldump -u bitacora_user -p bitacora_prod > backup-$(date +%Y%m%d-%H%M%S).sql
+    ```
+  </Step>
+  
+  <Step title="Test migrations locally/staging">
+    ```bash
+    # On staging environment
+    php artisan migrate --pretend  # Show SQL without executing
+    php artisan migrate            # Run migrations
+    ```
+  </Step>
+  
+  <Step title="Run migrations in production">
+    ```bash
+    php artisan migrate --force
+    ```
+  </Step>
+  
+  <Step title="Rollback if needed">
+    ```bash
+    php artisan migrate:rollback --force
+    ```
+    
+    <Note>
+      Only works if migrations have `down()` methods defined.
+    </Note>
+  </Step>
+</Steps>
+
+### Checking Migration Status
+
+```bash
+# See which migrations have run
+php artisan migrate:status
+```
+
+Output:
+```
++------+---------------------------------------------------------------+-------+
+| Ran? | Migration                                                     | Batch |
++------+---------------------------------------------------------------+-------+
+| Yes  | 001_create_usuarios_table                                     | 1     |
+| Yes  | 002_create_spatie_permission_tables                           | 1     |
+| No   | 013_add_new_feature_column                                    |       |
++------+---------------------------------------------------------------+-------+
+```
+
+## Maintenance Mode
+
+### Enable Maintenance Mode
+
+Bring the application down for maintenance:
+
+```bash
+php artisan down --message="Updating system" --retry=60
+```
+
+**Options:**
+- `--message`: Message shown to users
+- `--retry`: Seconds to wait before retrying (HTTP header)
+- `--secret`: Secret token to bypass maintenance mode
+
+**With secret bypass:**
+```bash
+php artisan down --secret="update-token-2026"
+```
+
+Access site during maintenance:
+```
+https://your-domain.com/update-token-2026
+```
+
+### Disable Maintenance Mode
+
+```bash
+php artisan up
+```
+
+### Maintenance Mode Workflow
+
+```bash
+#!/bin/bash
+set -e
+
+# Enable maintenance mode
+php artisan down --message="Updating system" --retry=60
+
+# Perform updates
+git pull origin main
+composer install --no-dev --optimize-autoloader
+npm ci
+npm run build
+php artisan migrate --force
+
+# Clear and rebuild caches
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan event:cache
+
+# Reload PHP-FPM
+sudo systemctl reload php8.1-fpm
+
+# Disable maintenance mode
+php artisan up
+
+echo "Update complete!"
+```
+
+## Scheduled Maintenance Tasks
+
+### Cleanup Commands
+
+Bitácora Operativa includes artisan commands for cleanup:
+
+**Clean temporary attachments:**
+```bash
+php artisan adjuntos:cleanup --hours=24
+```
+
+**Clean old import files:**
+```bash
+php artisan imports:cleanup --hours=168
+```
+
+**Dry run (preview without deleting):**
+```bash
+php artisan adjuntos:cleanup --hours=24 --dry-run
+php artisan imports:cleanup --hours=168 --dry-run
+```
+
+### Cron Configuration
+
+Add to crontab (`crontab -e`):
+
+```bash
+# Clean temporary attachments daily at 2 AM
+0 2 * * * cd /path/to/bitacora-operativa && php artisan adjuntos:cleanup --hours=24 >> /var/log/bitacora-cleanup.log 2>&1
+
+# Clean old import files weekly (Sunday at 3 AM)
+0 3 * * 0 cd /path/to/bitacora-operativa && php artisan imports:cleanup --hours=168 >> /var/log/bitacora-cleanup.log 2>&1
+
+# Database backup daily at 1 AM
+0 1 * * * /usr/local/bin/backup-bitacora.sh >> /var/log/bitacora-backup.log 2>&1
+```
+
+**Backup script** (`/usr/local/bin/backup-bitacora.sh`):
+
+```bash
+#!/bin/bash
+set -e
+
+BACKUP_DIR="/var/backups/bitacora"
+DATE=$(date +%Y%m%d-%H%M%S)
+DB_NAME="bitacora_prod"
+DB_USER="bitacora_user"
+
+mkdir -p "$BACKUP_DIR"
+
+# Database backup
+mysqldump -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" | gzip > "$BACKUP_DIR/db-$DATE.sql.gz"
+
+# Keep last 7 days
+find "$BACKUP_DIR" -name "db-*.sql.gz" -mtime +7 -delete
+
+echo "Backup completed: db-$DATE.sql.gz"
+```
+
+Make executable:
+```bash
+sudo chmod +x /usr/local/bin/backup-bitacora.sh
+```
+
+## Rollback Procedures
+
+### Code Rollback
+
+**Git rollback:**
+```bash
+cd /path/to/bitacora-operativa
+git log --oneline  # Find commit hash to rollback to
+git reset --hard <commit-hash>
+
+# Rebuild
+composer install --no-dev --optimize-autoloader
+npm ci
+npm run build
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+sudo systemctl reload php8.1-fpm
+```
+
+**Symlink rollback (if using releases):**
+```bash
+# List releases
+ls -lt /var/www/bitacora/releases/
+
+# Switch to previous release
+ln -sfn /var/www/bitacora/releases/2026-03-13-180000 /var/www/bitacora/current
+sudo systemctl reload php8.1-fpm
+```
+
+### Database Rollback
+
+**Restore from backup:**
+```bash
+mysql -u bitacora_user -p bitacora_prod < backup-20260314-120000.sql
+```
+
+**Rollback migrations:**
+```bash
+php artisan migrate:rollback --force --step=1
+```
+
+<Warning>
+  Test rollback procedures in staging before attempting in production.
+</Warning>
+
+## Update Checklist
+
+### Pre-Update
+- [ ] Backup database
+- [ ] Backup files (if not using version control)
+- [ ] Review changelog/release notes
+- [ ] Test update in staging environment
+- [ ] Notify users of upcoming maintenance (if needed)
+
+### During Update
+- [ ] Enable maintenance mode (optional)
+- [ ] Pull latest code
+- [ ] Install dependencies (if changed)
+- [ ] Rebuild frontend assets
+- [ ] Run database migrations
+- [ ] Clear and rebuild caches
+- [ ] Reload PHP-FPM
+- [ ] Disable maintenance mode
+
+### Post-Update
+- [ ] Verify application loads
+- [ ] Test critical functionality
+- [ ] Check error logs
+- [ ] Monitor application performance
+- [ ] Notify users of completion
+
+## Monitoring After Updates
+
+<Steps>
+  <Step title="Check application logs">
+    ```bash
+    tail -f storage/logs/laravel.log
+    ```
+  </Step>
+  
+  <Step title="Check web server logs">
+    ```bash
+    # Nginx
+    tail -f /var/log/nginx/error.log
+    
+    # Apache
+    tail -f /var/log/apache2/error.log
+    ```
+  </Step>
+  
+  <Step title="Monitor application performance">
+    - Response times
+    - Error rates
+    - Database query performance
+    - Server resource usage (CPU, RAM)
+  </Step>
+</Steps>
+
+## Next Steps
+
+<Card title="Troubleshooting" icon="wrench" href="/deployment/troubleshooting">
+  Common issues and solutions for production deployments
+</Card>

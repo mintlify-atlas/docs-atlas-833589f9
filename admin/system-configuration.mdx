@@ -1,0 +1,310 @@
+---
+title: System Configuration
+description: Manage system-wide settings for Bitácora Operativa
+icon: settings
+---
+
+## Overview
+
+The System Configuration module allows administrators to manage system-wide settings that affect all users. These settings control application behavior, UI appearance, rate limiting, and public access.
+
+<Note>
+  System configuration endpoints require administrator role. Non-admin users can only access a limited subset of public configuration keys.
+</Note>
+
+## ConfiguracionSistema Model
+
+Configuration settings are stored in the `configuracion_sistema` table:
+
+```php app/Models/ConfiguracionSistema.php
+class ConfiguracionSistema extends Model
+{
+    protected $table = 'configuracion_sistema';
+
+    protected $fillable = [
+        'clave',
+        'valor',
+        'tipo',
+        'descripcion',
+    ];
+}
+```
+
+### Configuration Types
+
+<CodeGroup>
+
+```json String
+{
+  "clave": "app_nombre",
+  "valor": "Bitácora COReFO B.C.",
+  "tipo": "string",
+  "descripcion": "Nombre visible de la aplicación"
+}
+```
+
+```json Boolean
+{
+  "clave": "bitacora_publica",
+  "valor": "0",
+  "tipo": "bool",
+  "descripcion": "Si la bitácora es visible para usuarios no autenticados"
+}
+```
+
+```json Integer
+{
+  "clave": "max_adjuntos_por_entrada",
+  "valor": "15",
+  "tipo": "int",
+  "descripcion": "Límite de adjuntos por entrada"
+}
+```
+
+</CodeGroup>
+
+## API Endpoints
+
+### List All Settings
+
+<Note>
+  Non-admin users receive only public settings. Admins receive all settings.
+</Note>
+
+```bash
+GET /api/v1/configuracion/sistema
+```
+
+**Public Keys** (accessible to all users):
+- `app_nombre`
+- `app_siglas`
+- `timezone`
+- `bitacora_publica`
+- `max_adjuntos_por_entrada`
+- `paginacion.default_per_page`
+
+**Public Prefixes** (all keys starting with):
+- `tema.*`
+- `enlaces.*`
+- `imagenes.*`
+- `paginacion.*`
+- `archivos.*`
+
+<CodeGroup>
+
+```php Controller Logic
+public function index()
+{
+    $query = ConfiguracionSistema::orderBy('clave');
+    $user = auth()->user();
+
+    if (! $user || ! $user->hasRole('administrador')) {
+        $publicKeys = [
+            'app_nombre',
+            'app_siglas',
+            'timezone',
+            'bitacora_publica',
+            'max_adjuntos_por_entrada',
+            'paginacion.default_per_page',
+        ];
+        $publicPrefixes = ['tema.', 'enlaces.', 'imagenes.', 'paginacion.', 'archivos.'];
+
+        $query->where(function ($builder) use ($publicKeys, $publicPrefixes) {
+            $builder->whereIn('clave', $publicKeys);
+            foreach ($publicPrefixes as $prefix) {
+                $builder->orWhere('clave', 'like', $prefix.'%');
+            }
+        });
+    }
+
+    return ConfiguracionSistemaResource::collection($query->get());
+}
+```
+
+```json Response
+{
+  "data": [
+    {
+      "id": 1,
+      "clave": "app_nombre",
+      "valor": "Bitácora COReFO B.C.",
+      "tipo": "string",
+      "descripcion": "Nombre visible de la aplicación"
+    },
+    {
+      "id": 4,
+      "clave": "bitacora_publica",
+      "valor": "0",
+      "tipo": "bool",
+      "descripcion": "Si la bitácora es visible para usuarios no autenticados"
+    }
+  ]
+}
+```
+
+</CodeGroup>
+
+### Update Setting
+
+<Warning>
+  Admin-only endpoint. Requires administrator role.
+</Warning>
+
+```bash
+PUT /api/v1/configuracion/sistema/{id}
+```
+
+**Request Body:**
+
+```json
+{
+  "valor": "1"
+}
+```
+
+**Response:**
+
+```json
+{
+  "data": {
+    "id": 4,
+    "clave": "bitacora_publica",
+    "valor": "1",
+    "tipo": "bool",
+    "descripcion": "Si la bitácora es visible para usuarios no autenticados"
+  }
+}
+```
+
+## Common Configuration Keys
+
+### General Settings
+
+<ResponseField name="app_nombre" type="string">
+  Full application name displayed in the UI
+</ResponseField>
+
+<ResponseField name="app_siglas" type="string">
+  Application acronym or short name
+</ResponseField>
+
+<ResponseField name="timezone" type="string">
+  Default timezone (e.g., `America/Tijuana`)
+</ResponseField>
+
+<ResponseField name="paginacion.default_per_page" type="int">
+  Default number of records per page (default: 20)
+</ResponseField>
+
+### Access Control
+
+<ResponseField name="bitacora_publica" type="bool">
+  **Public Timeline Toggle**: When enabled (`1`), allows unauthenticated users to view the logbook timeline. When disabled (`0`), authentication is required.
+</ResponseField>
+
+<ResponseField name="max_adjuntos_por_entrada" type="int">
+  Maximum number of attachments allowed per logbook entry (default: 15)
+</ResponseField>
+
+### Theme Settings
+
+<ResponseField name="tema.modo" type="string">
+  Portal theme: `dark` or `light` (default: `dark`)
+</ResponseField>
+
+### File Upload Settings
+
+<ResponseField name="imagenes.max_mb" type="int">
+  Maximum image size in MB (default: 2)
+</ResponseField>
+
+<ResponseField name="imagenes.max_ancho" type="int">
+  Maximum image width in pixels (default: 1920)
+</ResponseField>
+
+<ResponseField name="imagenes.max_alto" type="int">
+  Maximum image height in pixels (default: 1080)
+</ResponseField>
+
+<ResponseField name="archivos.max_mb" type="int">
+  Maximum attachment size in MB (default: 5)
+</ResponseField>
+
+<ResponseField name="archivos.permitir_pdf" type="bool">
+  Allow PDF file uploads
+</ResponseField>
+
+<ResponseField name="archivos.permitir_docx" type="bool">
+  Allow DOCX file uploads
+</ResponseField>
+
+<ResponseField name="archivos.permitir_xlsx" type="bool">
+  Allow XLSX file uploads
+</ResponseField>
+
+### External Links
+
+<ResponseField name="enlaces.gtrbc_url" type="string">
+  URL for G.R.T.B.C. link in navigation
+</ResponseField>
+
+<ResponseField name="enlaces.subger_comunicaciones_url" type="string">
+  URL for Subgerencia de Comunicaciones
+</ResponseField>
+
+<ResponseField name="enlaces.ayuda_url" type="string">
+  Help/documentation URL displayed in top bar
+</ResponseField>
+
+## UI Integration
+
+The administration UI provides a dedicated view for managing system configuration:
+
+```vue resources/js/views/ConfiguracionView.vue
+<section v-if="activeTab === 'sistema' && isAdmin" class="space-y-6">
+  <div class="space-y-3">
+    <h4>General</h4>
+    <div v-for="item in generalConfiguracion" :key="item.id">
+      <input v-model="item.valor" :type="item.tipo === 'int' ? 'number' : 'text'" />
+      <button @click="saveItem(item)">Guardar</button>
+    </div>
+  </div>
+</section>
+```
+
+The UI groups settings into logical sections:
+- **General**: App name, timezone, pagination
+- **Tema del portal**: Theme and appearance settings
+- **Entradas de Bitácora**: Entry-specific settings
+- **Enlaces**: External system URLs
+- **Imágenes adjuntas**: Image upload constraints
+- **Archivos adjuntos**: File upload constraints
+- **Mantenimiento**: Cleanup tools (see [Maintenance](/admin/maintenance))
+
+## Security Considerations
+
+<Warning>
+  All configuration update endpoints require authentication and the `administrador` role.
+</Warning>
+
+1. **Role-Based Access**: Only administrators can modify system configuration
+2. **Public Key Filtering**: Non-admin users receive a filtered subset of configuration
+3. **Validation**: All updates are validated through `UpdateConfiguracionSistemaRequest`
+4. **Audit Trail**: Configuration changes are timestamped via `updated_at`
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Catalog Management" icon="list" href="/admin/catalog-management">
+    Manage operational and PM catalogs
+  </Card>
+  <Card title="Maintenance" icon="wrench" href="/admin/maintenance">
+    Scheduled tasks and cleanup operations
+  </Card>
+  <Card title="User Configuration" icon="user" href="/guides/configuration">
+    User-specific configuration settings
+  </Card>
+  <Card title="Data Cleanup" icon="trash" href="/admin/data-cleanup">
+    Remove orphaned and unused data
+  </Card>
+</CardGroup>

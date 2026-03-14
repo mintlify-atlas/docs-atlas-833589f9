@@ -1,0 +1,458 @@
+---
+title: 'Entries (Entradas)'
+description: 'Manage operational log entries'
+---
+
+## List Entries
+
+```http
+GET /api/v1/entradas
+```
+
+Retrieve a paginated list of operational log entries.
+
+**Authentication**: Optional (depends on `bitacora_publica` system configuration)
+
+### Query Parameters
+
+<ParamField query="page" type="integer" default="1">
+  Page number
+</ParamField>
+
+<ParamField query="publicado" type="boolean">
+  Filter by publication status (1 = published only)
+</ParamField>
+
+<ParamField query="desde" type="date">
+  Start date filter (format: YYYY-MM-DD)
+</ParamField>
+
+<ParamField query="hasta" type="date">
+  End date filter (format: YYYY-MM-DD)
+</ParamField>
+
+<ParamField query="criterio_id" type="integer">
+  Filter by criterion ID
+</ParamField>
+
+<ParamField query="impacto_id" type="integer">
+  Filter by impact ID
+</ParamField>
+
+<ParamField query="pm_clase_orden_id" type="integer">
+  Filter by PM order class ID
+</ParamField>
+
+<ParamField query="pm_clase_actividad_id" type="integer">
+  Filter by PM activity class ID
+</ParamField>
+
+<ParamField query="tipo_registro" type="string">
+  Filter by record type (e.g., "manual", "automatico")
+</ParamField>
+
+<ParamField query="externo_id" type="string">
+  Filter by external system reference ID (partial match)
+</ParamField>
+
+<ParamField query="inventario_elemento_id" type="integer">
+  Filter by network inventory element ID
+</ParamField>
+
+<ParamField query="equipo_id" type="integer">
+  Filter by equipment ID
+</ParamField>
+
+<ParamField query="texto" type="string">
+  Full-text search across title, body, technical summary, and related entities
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/entradas?desde=2026-03-01&hasta=2026-03-14&criterio_id=1&publicado=1"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "titulo": "Mantenimiento preventivo completado",
+      "cuerpo_texto": "Se completó el mantenimiento preventivo...",
+      "resumen_tecnico": "PM-01 | Actividad-03",
+      "fecha_inicio": "2026-03-14T08:00:00.000000Z",
+      "fecha_fin": "2026-03-14T10:00:00.000000Z",
+      "publicado": 1,
+      "publicado_at": "2026-03-14T10:30:00.000000Z",
+      "usuario": {
+        "id": 1,
+        "nombre": "Juan Pérez"
+      },
+      "criterio": {
+        "id": 1,
+        "nombre": "Mantenimiento Preventivo"
+      },
+      "impacto": {
+        "id": 2,
+        "nombre": "Medio"
+      }
+    }
+  ],
+  "links": {},
+  "meta": {
+    "current_page": 1,
+    "per_page": 20,
+    "total": 1
+  }
+}
+```
+
+## Get Entry Details
+
+```http
+GET /api/v1/entradas/{id}
+```
+
+Retrieve detailed information about a specific entry.
+
+**Authentication**: Optional (depends on `bitacora_publica` configuration)
+
+<ParamField path="id" type="integer" required>
+  Entry ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/entradas/1"
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 1,
+    "titulo": "Mantenimiento preventivo completado",
+    "cuerpo_texto": "Se completó el mantenimiento preventivo del equipo EQ-001...",
+    "resumen_tecnico": "PM-01 | Actividad-03 | UbicTec: LOC-001 | Equipo: EQ-001",
+    "fecha_inicio": "2026-03-14T08:00:00.000000Z",
+    "fecha_fin": "2026-03-14T10:00:00.000000Z",
+    "publicado": 1,
+    "publicado_at": "2026-03-14T10:30:00.000000Z",
+    "tipo_registro": "manual",
+    "prev_id": null,
+    "next_id": 2,
+    "usuario": {
+      "id": 1,
+      "nombre": "Juan Pérez",
+      "email": "juan.perez@example.com"
+    },
+    "criterio": {
+      "id": 1,
+      "nombre": "Mantenimiento Preventivo",
+      "color": "#3B82F6"
+    },
+    "impacto": {
+      "id": 2,
+      "nombre": "Medio",
+      "color": "#F59E0B"
+    },
+    "pmClaseOrden": {
+      "id": 1,
+      "codigo": "PM01",
+      "nombre": "Orden Preventiva"
+    },
+    "pmClaseActividad": {
+      "id": 3,
+      "codigo": "ACT03",
+      "nombre": "Inspección Visual"
+    },
+    "adjuntos": [],
+    "referenciasExternas": [],
+    "equipos": [],
+    "inventarioElementos": []
+  }
+}
+```
+
+## Get Entries for Management
+
+```http
+GET /api/v1/entradas/gestion
+```
+
+Retrieve entries for management view. Operators see only their entries; administrators see all entries.
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+### Query Parameters
+
+Same as [List Entries](#list-entries), plus:
+
+<ParamField query="usuario_id" type="integer">
+  Filter by user ID (admin only)
+</ParamField>
+
+<ParamField query="per_page" type="integer" default="20">
+  Items per page (max: 100)
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/entradas/gestion?publicado=0&per_page=50" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+## Create Entry
+
+```http
+POST /api/v1/entradas
+```
+
+Create a new operational log entry.
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+### Request Body
+
+<ParamField body="titulo" type="string" required>
+  Entry title (max: 255 characters)
+</ParamField>
+
+<ParamField body="cuerpo_texto" type="string" required>
+  Entry body text
+</ParamField>
+
+<ParamField body="fecha_inicio" type="datetime" required>
+  Start date and time (format: YYYY-MM-DD HH:MM:SS)
+</ParamField>
+
+<ParamField body="fecha_fin" type="datetime">
+  End date and time
+</ParamField>
+
+<ParamField body="entrada_criterio_id" type="integer" required>
+  Criterion ID
+</ParamField>
+
+<ParamField body="entrada_impacto_id" type="integer" required>
+  Impact ID
+</ParamField>
+
+<ParamField body="pm_clase_orden_id" type="integer">
+  PM order class ID (must be valid combination with pm_clase_actividad_id)
+</ParamField>
+
+<ParamField body="pm_clase_actividad_id" type="integer">
+  PM activity class ID (must be valid combination with pm_clase_orden_id)
+</ParamField>
+
+<ParamField body="tipo_registro" type="string" default="manual">
+  Record type
+</ParamField>
+
+<ParamField body="ubicacion_tecnica_id" type="integer">
+  Technical location ID
+</ParamField>
+
+<ParamField body="equipo_id" type="integer">
+  Primary equipment ID
+</ParamField>
+
+<ParamField body="ubicaciones" type="array">
+  Array of additional location objects with `id` property
+</ParamField>
+
+<ParamField body="equipos" type="array">
+  Array of additional equipment objects with `id` property
+</ParamField>
+
+<ParamField body="inventario_elementos" type="array">
+  Array of network inventory element IDs or objects
+</ParamField>
+
+<ParamField body="adjuntos" type="array">
+  Array of attachment IDs (from previous uploads)
+</ParamField>
+
+<ParamField body="evento_detectado" type="object">
+  Detected event details (optional object with event metadata)
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/entradas" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "titulo": "Mantenimiento preventivo completado",
+    "cuerpo_texto": "Se realizó el mantenimiento preventivo del equipo EQ-001. Todos los sistemas operando normalmente.",
+    "fecha_inicio": "2026-03-14 08:00:00",
+    "fecha_fin": "2026-03-14 10:00:00",
+    "entrada_criterio_id": 1,
+    "entrada_impacto_id": 2,
+    "pm_clase_orden_id": 1,
+    "pm_clase_actividad_id": 3,
+    "equipo_id": 5,
+    "adjuntos": [12, 13]
+  }'
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 15,
+    "titulo": "Mantenimiento preventivo completado",
+    "resumen_tecnico": "PM-01 | ACT-03",
+    "created_at": "2026-03-14T10:30:00.000000Z"
+  }
+}
+```
+
+## Update Entry
+
+```http
+PUT /api/v1/entradas/{id}
+```
+
+Update an existing entry.
+
+**Authentication**: Required (role: `operador` or `administrador`, must own entry unless admin)
+
+<ParamField path="id" type="integer" required>
+  Entry ID
+</ParamField>
+
+### Request Body
+
+Same fields as [Create Entry](#create-entry), plus:
+
+<ParamField body="adjuntos_eliminar" type="array">
+  Array of attachment IDs to delete
+</ParamField>
+
+<ParamField body="referencias_eliminar" type="array">
+  Array of external reference IDs to delete
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X PUT "https://your-domain.com/api/v1/entradas/15" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "titulo": "Mantenimiento preventivo completado - Actualizado",
+    "entrada_impacto_id": 1,
+    "adjuntos_eliminar": [12]
+  }'
+```
+
+## Delete Entry
+
+```http
+DELETE /api/v1/entradas/{id}
+```
+
+Delete an entry.
+
+**Authentication**: Required (role: `operador` or `administrador`, must own entry unless admin)
+
+<ParamField path="id" type="integer" required>
+  Entry ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X DELETE "https://your-domain.com/api/v1/entradas/15" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+**HTTP Status**: `204 No Content`
+
+## Publish Entry
+
+```http
+POST /api/v1/entradas/{id}/publicar
+```
+
+Publish an entry to make it visible to public users (if `bitacora_publica` is enabled).
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+<ParamField path="id" type="integer" required>
+  Entry ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/entradas/15/publicar" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 15,
+    "publicado": 1,
+    "publicado_at": "2026-03-14T10:30:00.000000Z"
+  }
+}
+```
+
+## Unpublish Entry
+
+```http
+POST /api/v1/entradas/{id}/despublicar
+```
+
+Unpublish an entry to hide it from public view.
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+<ParamField path="id" type="integer" required>
+  Entry ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/entradas/15/despublicar" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 15,
+    "publicado": 0,
+    "publicado_at": "2026-03-14T10:30:00.000000Z"
+  }
+}
+```
+
+<Note>
+  The `publicado_at` timestamp is preserved when unpublishing to maintain the original publication date.
+</Note>

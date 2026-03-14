@@ -1,0 +1,409 @@
+---
+title: 'Operational Log'
+description: 'Comprehensive operational logging system with draft/publish workflow and public timeline'
+---
+
+## Overview
+
+The operational log (Bitácora Operativa) is the core feature of the system, providing a comprehensive journal for documenting operational events, incidents, and inventory changes. Each entry supports rich content, attachments, and external references.
+
+<CardGroup cols={2}>
+  <Card title="Draft & Publish" icon="file-pen">
+    Create entries as drafts and publish when ready for public visibility
+  </Card>
+  <Card title="Rich Content" icon="text">
+    HTML editor with formatting, images, and file attachments
+  </Card>
+  <Card title="Equipment Linking" icon="server">
+    Link entries to technical locations, equipment, and inventory elements
+  </Card>
+  <Card title="External References" icon="link">
+    Connect entries to external ticketing systems and work orders
+  </Card>
+</CardGroup>
+
+## Entry Fields
+
+Each operational log entry contains comprehensive metadata and content fields.
+
+### Core Fields
+
+```php
+// From app/Models/EntradaBitacora.php
+protected $fillable = [
+    'titulo',                    // Entry title
+    'cuerpo_html',              // Rich HTML content
+    'cuerpo_texto',             // Plain text version
+    'resumen_tecnico',          // Auto-generated technical summary
+    'fecha_inicio',             // Start date/time
+    'fecha_fin',                // End date/time (optional)
+    'usuario_id',               // Author
+    'ubicacion_tecnica_id',     // Primary technical location
+    'equipo_id',                // Primary equipment
+    'ubicacion_manual',         // Manual location text
+    'equipo_manual',            // Manual equipment text
+    'entrada_criterio_id',      // Classification criteria
+    'entrada_impacto_id',       // Impact level
+    'pm_clase_orden_id',        // Work order class (PM)
+    'pm_clase_actividad_id',    // Activity class (PM)
+    'publicado',                // Published flag
+    'publicado_at',             // First publication timestamp
+    'tipo_registro',            // 'operativo' or 'inventario'
+    'accion_inventario',        // 'alta', 'baja', or 'cambio'
+];
+```
+
+<Note>
+The `resumen_tecnico` field is automatically built from all linked entities, equipment, and references using the `ResumenTecnicoBuilder` service.
+</Note>
+
+### Date Handling
+
+```php
+protected $casts = [
+    'publicado' => 'boolean',
+    'fecha_inicio' => 'datetime',
+    'fecha_fin' => 'datetime',
+    'publicado_at' => 'datetime',
+];
+```
+
+## Draft/Publish Workflow
+
+Entries follow a two-stage lifecycle:
+
+### Draft State
+
+- **Default**: All new entries are created as drafts (`publicado = 0`)
+- **Visibility**: Only visible to authenticated users with appropriate roles
+- **Editing**: Can be freely edited by the author or administrators
+
+### Publishing
+
+Publish an entry to make it visible on the public timeline:
+
+```php
+// From app/Http/Controllers/Api/EntradaController.php:445
+public function publicar(EntradaBitacora $entrada)
+{
+    $this->authorize('publish', $entrada);
+
+    // publicado_at represents the first historical publication
+    // It doesn't update on re-publications
+    if ($entrada->publicado_at === null) {
+        $entrada->publicado_at = now();
+    }
+
+    $entrada->publicado = 1;
+    $entrada->save();
+
+    return new EntradaResource($entrada->refresh());
+}
+```
+
+### Unpublishing
+
+```php
+public function despublicar(EntradaBitacora $entrada)
+{
+    $this->authorize('publish', $entrada);
+
+    // publicado_at is preserved: keeps the last publication timestamp
+    $entrada->publicado = 0;
+    $entrada->save();
+
+    return new EntradaResource($entrada->refresh());
+}
+```
+
+<Info>
+The `publicado_at` timestamp is set only on the **first** publication and never updated again, preserving historical record of when an entry first became public.
+</Info>
+
+## Public Timeline vs Authenticated Management
+
+The system provides different views based on authentication:
+
+### Public Timeline
+
+```php
+// From app/Http/Controllers/Api/EntradaController.php:22
+public function index(Request $request)
+{
+    $query = EntradaBitacora::query()
+        ->with(['usuario', 'criterio', 'impacto'])
+        ->orderByDesc('fecha_inicio');
+
+    $user = $request->user();
+    if (!$user && !$this->bitacoraPublica()) {
+        return response()->json(['message' => 'Debes iniciar sesión...'], 401);
+    }
+
+    if (!$user) {
+        $query->publicadas();  // Only show published entries
+    } elseif (!$user->hasAnyRole(['administrador', 'operador', 'invitado'])) {
+        $query->publicadas();
+    }
+    
+    return EntradaResource::collection($query->paginate(20));
+}
+```
+
+### Management View
+
+Authenticated operators see their own entries (all states):
+
+```php
+public function gestion(Request $request)
+{
+    $user = $request->user();
+    if (!$user || !$user->hasAnyRole(['administrador', 'operador'])) {
+        return response()->json(['message' => 'No autorizado.'], 403);
+    }
+
+    $query = EntradaBitacora::query()
+        ->with(['usuario', 'criterio', 'impacto', 'pmClaseOrden', 'pmClaseActividad'])
+        ->orderByDesc('fecha_inicio');
+
+    if ($user->hasRole('operador') && !$user->hasRole('administrador')) {
+        $query->porUsuario($user->id);  // Operators see only their entries
+    }
+    
+    return EntradaResource::collection($query->paginate($perPage));
+}
+```
+
+## Rich Text Editor with Attachments
+
+### HTML Content Storage
+
+Entries store both HTML and plain text versions:
+
+```php
+$data = [
+    'cuerpo_html' => '<p>Rich <strong>formatted</strong> content</p>',
+    'cuerpo_texto' => 'Rich formatted content',  // For search/indexing
+];
+```
+
+### File Attachments
+
+Attachments are managed through a pivot relationship:
+
+```php
+// From app/Models/EntradaBitacora.php:76
+public function adjuntos()
+{
+    return $this->hasMany(Adjunto::class, 'entrada_id');
+}
+```
+
+Attachment workflow:
+
+1. **Upload**: Files are uploaded to temporary storage
+2. **Link**: Temporary attachments are linked to entries on save
+3. **Cleanup**: Orphaned temporary files are removed by scheduled job
+
+```php
+// From EntradaController.php:525
+if (array_key_exists('adjuntos', $data)) {
+    $ids = collect($data['adjuntos'] ?? [])
+        ->filter()
+        ->map(fn($id) => (int) $id)
+        ->unique()
+        ->values();
+
+    if ($ids->isNotEmpty()) {
+        Adjunto::whereIn('id', $ids)
+            ->whereNull('entrada_id')
+            ->where('usuario_id', $usuarioId)
+            ->update(['entrada_id' => $entrada->id]);
+    }
+}
+```
+
+## Relationships and Linking
+
+### Technical Locations and Equipment
+
+Entries can link to multiple technical locations and equipment:
+
+```php
+// Primary (single) relationships
+public function ubicacionTecnica()
+{
+    return $this->belongsTo(DmUbicacionTecnica::class, 'ubicacion_tecnica_id');
+}
+
+public function equipo()
+{
+    return $this->belongsTo(DmEquipo::class, 'equipo_id');
+}
+
+// Additional (many) relationships
+public function ubicaciones()
+{
+    return $this->belongsToMany(
+        DmUbicacionTecnica::class,
+        'entrada_ubicaciones',
+        'entrada_id',
+        'ubicacion_tecnica_id'
+    );
+}
+
+public function equipos()
+{
+    return $this->belongsToMany(
+        DmEquipo::class,
+        'entrada_equipos',
+        'entrada_id',
+        'equipo_id'
+    );
+}
+```
+
+### Inventory Network Elements
+
+```php
+public function inventarioElementos()
+{
+    return $this->belongsToMany(
+        InvElementoRed::class,
+        'inv_entrada_elementos_red',
+        'entrada_id',
+        'elemento_red_id'
+    );
+}
+```
+
+### Classification
+
+```php
+public function criterio()
+{
+    return $this->belongsTo(CatEntradaCriterio::class, 'entrada_criterio_id');
+}
+
+public function impacto()
+{
+    return $this->belongsTo(CatEntradaImpacto::class, 'entrada_impacto_id');
+}
+```
+
+## Search and Filtering
+
+The system provides comprehensive full-text search:
+
+```php
+if ($request->filled('texto')) {
+    $texto = $request->input('texto');
+    $like = "%{$texto}%";
+    $query->where(function($q) use ($like) {
+        $q->where('titulo', 'like', $like)
+            ->orWhere('cuerpo_texto', 'like', $like)
+            ->orWhere('resumen_tecnico', 'like', $like)
+            ->orWhereHas('pmClaseOrden', function($q) use ($like) {
+                $q->where('nombre', 'like', $like);
+            })
+            ->orWhereHas('ubicacionTecnica', function($q) use ($like) {
+                $q->where('nombre', 'like', $like);
+            })
+            ->orWhereHas('equipos', function($q) use ($like) {
+                $q->where('codigo', 'like', $like)
+                    ->orWhere('nombre', 'like', $like);
+            })
+            ->orWhereHas('referenciasExternas', function($q) use ($like) {
+                $q->where('externo_id', 'like', $like);
+            });
+    });
+}
+```
+
+## Database Schema
+
+```sql
+-- From database/migrations/007_create_entradas_bitacora_tables.php
+CREATE TABLE entradas_bitacora (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    titulo VARCHAR(255),
+    cuerpo_html LONGTEXT,
+    cuerpo_texto LONGTEXT,
+    resumen_tecnico LONGTEXT,
+    fecha_inicio DATETIME,
+    fecha_fin DATETIME,
+    usuario_id BIGINT UNSIGNED,
+    ubicacion_tecnica_id BIGINT UNSIGNED,
+    equipo_id BIGINT UNSIGNED,
+    ubicacion_manual VARCHAR(255),
+    equipo_manual VARCHAR(255),
+    entrada_criterio_id BIGINT UNSIGNED,
+    entrada_impacto_id BIGINT UNSIGNED,
+    pm_clase_orden_id BIGINT UNSIGNED,
+    pm_clase_actividad_id BIGINT UNSIGNED,
+    publicado TINYINT DEFAULT 0,
+    publicado_at DATETIME,
+    tipo_registro ENUM('operativo', 'inventario') DEFAULT 'operativo',
+    accion_inventario ENUM('alta', 'baja', 'cambio'),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_publicado_fecha (publicado, fecha_inicio),
+    INDEX idx_fecha_inicio (fecha_inicio),
+    INDEX idx_usuario_fecha (usuario_id, fecha_inicio)
+);
+```
+
+## Query Scopes
+
+Eloquent scopes for common queries:
+
+```php
+// From app/Models/EntradaBitacora.php:121
+public function scopePublicadas(Builder $query): Builder
+{
+    return $query->where('publicado', 1);
+}
+
+public function scopePorUsuario(Builder $query, int $usuarioId): Builder
+{
+    return $query->where('usuario_id', $usuarioId);
+}
+
+public function scopeEnRango(Builder $query, $desde, $hasta): Builder
+{
+    return $query->whereBetween('fecha_inicio', [$desde, $hasta]);
+}
+```
+
+## Access Control
+
+Entry-level authorization through Laravel policies:
+
+```php
+// From app/Policies/EntradaBitacoraPolicy.php
+$this->authorize('view', $entrada);
+$this->authorize('update', $entrada);
+$this->authorize('delete', $entrada);
+$this->authorize('publish', $entrada);
+```
+
+<Warning>
+Only administrators and the original author can edit or delete entries. Publishing requires specific authorization.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="External References" icon="link" href="/features/external-references">
+    Link entries to external systems
+  </Card>
+  <Card title="Equipment Locations" icon="map-location-dot" href="/features/equipment-locations">
+    Manage technical locations
+  </Card>
+  <Card title="PM Matrix" icon="table" href="/features/pm-matrix">
+    Configure work order classes
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/entries">
+    View API endpoints
+  </Card>
+</CardGroup>

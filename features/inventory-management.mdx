@@ -1,0 +1,483 @@
+---
+title: 'Inventory Management'
+description: 'Network element inventory with NMS/EMS integration and CSV import capabilities'
+---
+
+## Overview
+
+The inventory management system tracks network elements across multiple networks and domains, with support for NMS/EMS system integration and flexible CSV import rules.
+
+<CardGroup cols={2}>
+  <Card title="Network Elements" icon="network-wired">
+    Track nodes, links, services, and tunnels
+  </Card>
+  <Card title="CSV Import" icon="file-csv">
+    Configurable import rules for external data
+  </Card>
+  <Card title="NMS Integration" icon="plug">
+    Connect to network management systems
+  </Card>
+  <Card title="Type-Specific Details" icon="database">
+    Specialized fields for each element type
+  </Card>
+</CardGroup>
+
+## Network Elements
+
+Network elements are the core entities in the inventory system, supporting four main types:
+
+### Element Types
+
+```php
+// From app/Models/InvElementoRed.php
+protected $fillable = [
+    'red_id',                     // Network ID
+    'tipo',                       // 'nodo', 'enlace', 'servicio', 'tunel'
+    'codigo',                     // Unique code
+    'nombre',                     // Display name
+    'estado',                     // Current state
+    'fecha_alta',                 // Activation date
+    'fecha_baja',                 // Deactivation date
+    'updated_at_fuente',          // Last update from source
+    'origen',                     // 'Manual' or 'Importacion'
+    'observaciones',              // Notes
+    'last_seen_importacion_id',   // Last import that saw this element
+];
+```
+
+### Element Relationships
+
+```php
+// Network membership
+public function red()
+{
+    return $this->belongsTo(InvRed::class, 'red_id');
+}
+
+// Type-specific details (polymorphic)
+public function detalleNodo()
+{
+    return $this->hasOne(InvDetalleNodo::class, 'elemento_red_id');
+}
+
+public function detalleServicio()
+{
+    return $this->hasOne(InvDetalleServicio::class, 'elemento_red_id');
+}
+
+public function detalleEnlace()
+{
+    return $this->hasOne(InvDetalleEnlace::class, 'elemento_red_id');
+}
+
+public function detalleTunel()
+{
+    return $this->hasOne(InvDetalleTunel::class, 'elemento_red_id');
+}
+
+// Link to operational log entries
+public function entradas()
+{
+    return $this->belongsToMany(
+        EntradaBitacora::class,
+        'inv_entrada_elementos_red',
+        'elemento_red_id',
+        'entrada_id'
+    );
+}
+```
+
+## Element Detail Types
+
+Each network element type has specialized detail fields:
+
+### Node Details (InvDetalleNodo)
+
+```php
+// From app/Models/InvDetalleNodo.php
+protected $fillable = [
+    'elemento_red_id',
+    'ne_id',              // Network Element ID from NMS
+    'ne_dbid',            // Database ID in NMS
+    'dn_externo',         // External Distinguished Name
+    'native_name',        // Native name from equipment
+    'user_label',         // User-friendly label
+    'nombre_producto',    // Product name
+    'tipo_equipo',        // Equipment type
+    'version_me',         // Managed Element version
+    'direccion_red',      // Network address (IP)
+    'nombre_grupo',       // Group name
+];
+```
+
+**Use Case**: Represents physical or logical network nodes (routers, switches, optical equipment)
+
+<Info>
+The `ne_id` and `ne_dbid` fields are used to correlate with NMS/EMS systems like Huawei U2000.
+</Info>
+
+### Link Details (InvDetalleEnlace)
+
+```php
+// From app/Models/InvDetalleEnlace.php
+protected $fillable = [
+    'elemento_red_id',
+    'instancia_enlace_id',    // Link instance identifier
+    'motlink_label',          // MOT link label
+    'trail_id',               // Trail identifier
+    'nodo_a_ne_id',          // A-end node NE ID
+    'nodo_z_ne_id',          // Z-end node NE ID
+];
+```
+
+**Use Case**: Physical or logical connections between nodes
+
+### Service Details (InvDetalleServicio)
+
+```php
+// From app/Models/InvDetalleServicio.php
+protected $fillable = [
+    'elemento_red_id',
+    'instancia_servicio_id',  // Service instance ID
+    'user_label',             // Service label
+    'cliente',                // Customer name
+    'tipo_servicio',          // Service type
+    'ethvpn_id',             // Ethernet VPN identifier
+];
+```
+
+**Use Case**: Customer-facing or internal network services
+
+### Tunnel Details (InvDetalleTunel)
+
+```php
+// From app/Models/InvDetalleTunel.php
+protected $fillable = [
+    'elemento_red_id',
+    'instancia_tunel_id',     // Tunnel instance ID
+    'user_label',             // Tunnel label
+    'cliente',                // Customer name
+    'tipo_tunel',             // Tunnel type (GRE, MPLS, etc.)
+    'ethvpn_id',             // Ethernet VPN identifier
+];
+```
+
+**Use Case**: Logical tunnels (MPLS, GRE, L2TP, etc.)
+
+## NMS/EMS Integration
+
+### Network Hierarchy
+
+Networks are organized by domains:
+
+```php
+// Networks
+public function dominios()
+{
+    return $this->belongsToMany(
+        InvDominio::class,
+        'inv_red_dominio',
+        'red_id',
+        'dominio_id'
+    );
+}
+
+// Elements within network
+public function elementos()
+{
+    return $this->hasMany(InvElementoRed::class, 'red_id');
+}
+```
+
+### Import Tracking
+
+Each element tracks its import history:
+
+```php
+public function lastImportacion()
+{
+    return $this->belongsTo(InvImportacionRed::class, 'last_seen_importacion_id');
+}
+```
+
+This enables:
+- **Stale detection**: Elements not seen in recent imports can be flagged
+- **Change tracking**: Compare element states across imports
+- **Audit trail**: Full history of when elements appeared/disappeared
+
+## CSV Import Rules
+
+Flexible import rules allow mapping CSV files to network elements:
+
+### Import Rule Structure
+
+```php
+// From app/Models/InvImportRegla.php
+protected $fillable = [
+    'red_id',              // Target network
+    'nombre',              // Rule name
+    'tipo_elemento',       // 'nodo', 'enlace', 'servicio', 'tunel'
+    'tabla_destino',       // Target table
+    'archivo_patron',      // File name pattern (regex)
+    'delimitador',         // CSV delimiter (comma, semicolon, tab)
+    'usa_comillas',        // Whether fields are quoted
+    'tiene_encabezado',    // Has header row
+    'encoding',            // Character encoding (UTF-8, ISO-8859-1)
+    'activo',              // Rule enabled
+];
+```
+
+### Field Mapping
+
+Each rule defines field mappings:
+
+```php
+public function campos()
+{
+    return $this->hasMany(InvImportReglaCampo::class, 'regla_id')
+        ->orderBy('orden');
+}
+```
+
+**Field mapping attributes**:
+- `orden`: Column position in CSV
+- `campo_destino`: Database field name
+- `requerido`: Whether field is required
+- `transformacion`: Optional transformation (trim, uppercase, etc.)
+- `valor_defecto`: Default value if empty
+
+### Import Process
+
+<Steps>
+  <Step title="File Upload">
+    User uploads CSV file through admin interface
+  </Step>
+  <Step title="Rule Matching">
+    System matches filename against `archivo_patron` regex
+  </Step>
+  <Step title="Parsing">
+    CSV parsed using configured delimiter and encoding
+  </Step>
+  <Step title="Field Mapping">
+    Each row mapped to element fields using rule configuration
+  </Step>
+  <Step title="Validation">
+    Required fields validated, transformations applied
+  </Step>
+  <Step title="Import">
+    Elements created or updated in database
+  </Step>
+  <Step title="Error Tracking">
+    Validation errors stored in `inv_import_errors` table
+  </Step>
+</Steps>
+
+### Example Import Rule
+
+```json
+{
+  "nombre": "Nodos Core U2000",
+  "tipo_elemento": "nodo",
+  "archivo_patron": "^nodos_core_.*\\.csv$",
+  "delimitador": ",",
+  "usa_comillas": true,
+  "tiene_encabezado": true,
+  "encoding": "UTF-8",
+  "campos": [
+    {"orden": 0, "campo_destino": "codigo", "requerido": true},
+    {"orden": 1, "campo_destino": "nombre", "requerido": true},
+    {"orden": 2, "campo_destino": "detalleNodo.ne_id", "requerido": false},
+    {"orden": 3, "campo_destino": "detalleNodo.direccion_red", "requerido": false},
+    {"orden": 4, "campo_destino": "estado", "requerido": true}
+  ]
+}
+```
+
+## Database Schema
+
+### Main Elements Table
+
+```sql
+CREATE TABLE inv_elementos_redes (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    red_id BIGINT UNSIGNED NOT NULL,
+    tipo ENUM('nodo', 'enlace', 'servicio', 'tunel'),
+    codigo VARCHAR(100) NOT NULL,
+    nombre VARCHAR(255),
+    estado VARCHAR(50),
+    fecha_alta DATETIME,
+    fecha_baja DATETIME,
+    updated_at_fuente DATETIME,
+    origen ENUM('Manual', 'Importacion') DEFAULT 'Manual',
+    observaciones TEXT,
+    last_seen_importacion_id BIGINT UNSIGNED,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    UNIQUE KEY unique_red_codigo (red_id, codigo),
+    INDEX idx_tipo (tipo),
+    INDEX idx_estado (estado),
+    INDEX idx_last_import (last_seen_importacion_id)
+);
+```
+
+### Detail Tables
+
+```sql
+CREATE TABLE inv_detalle_nodos (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    elemento_red_id BIGINT UNSIGNED UNIQUE,
+    ne_id VARCHAR(100),
+    ne_dbid VARCHAR(100),
+    dn_externo VARCHAR(255),
+    native_name VARCHAR(255),
+    user_label VARCHAR(255),
+    nombre_producto VARCHAR(255),
+    tipo_equipo VARCHAR(100),
+    version_me VARCHAR(50),
+    direccion_red VARCHAR(100),
+    nombre_grupo VARCHAR(255),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_ne_id (ne_id)
+);
+
+CREATE TABLE inv_detalle_enlaces (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    elemento_red_id BIGINT UNSIGNED UNIQUE,
+    instancia_enlace_id VARCHAR(100),
+    motlink_label VARCHAR(255),
+    trail_id VARCHAR(100),
+    nodo_a_ne_id VARCHAR(100),
+    nodo_z_ne_id VARCHAR(100),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_nodo_a (nodo_a_ne_id),
+    INDEX idx_nodo_z (nodo_z_ne_id)
+);
+
+CREATE TABLE inv_detalle_servicios (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    elemento_red_id BIGINT UNSIGNED UNIQUE,
+    instancia_servicio_id VARCHAR(100),
+    user_label VARCHAR(255),
+    cliente VARCHAR(255),
+    tipo_servicio VARCHAR(100),
+    ethvpn_id VARCHAR(100),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_cliente (cliente)
+);
+
+CREATE TABLE inv_detalle_tuneles (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    elemento_red_id BIGINT UNSIGNED UNIQUE,
+    instancia_tunel_id VARCHAR(100),
+    user_label VARCHAR(255),
+    cliente VARCHAR(255),
+    tipo_tunel VARCHAR(100),
+    ethvpn_id VARCHAR(100),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP
+);
+```
+
+## Import Validation
+
+The system tracks import errors for debugging:
+
+```php
+// Store validation errors
+InvImportError::create([
+    'importacion_id' => $importacion->id,
+    'fila' => $rowNumber,
+    'campo' => $fieldName,
+    'valor' => $value,
+    'mensaje' => 'Required field is empty',
+]);
+```
+
+## Querying Elements with Details
+
+Load elements with type-specific details:
+
+```php
+$elementos = InvElementoRed::with([
+    'red',
+    'detalleNodo',
+    'detalleEnlace',
+    'detalleServicio',
+    'detalleTunel',
+])->where('red_id', $redId)->get();
+
+// Access type-specific fields
+foreach ($elementos as $elemento) {
+    if ($elemento->tipo === 'nodo' && $elemento->detalleNodo) {
+        echo $elemento->detalleNodo->ne_id;
+        echo $elemento->detalleNodo->direccion_red;
+    }
+}
+```
+
+## Linking Elements to Log Entries
+
+Network elements can be linked to operational log entries:
+
+```php
+// From EntradaController.php:509
+if (array_key_exists('inventario_elementos', $data)) {
+    $ids = collect($data['inventario_elementos'] ?? [])
+        ->map(function($item) {
+            if (is_array($item)) {
+                return $item['id'] ?? null;
+            }
+            return $item;
+        })
+        ->filter()
+        ->map(fn($id) => (int) $id)
+        ->unique()
+        ->values()
+        ->all();
+    $entrada->inventarioElementos()->sync($ids);
+}
+```
+
+This creates a many-to-many relationship tracked in the `inv_entrada_elementos_red` pivot table.
+
+## Manual vs Import Origin
+
+Elements can be created manually or through imports:
+
+```php
+$elemento = InvElementoRed::create([
+    'red_id' => $redId,
+    'tipo' => 'nodo',
+    'codigo' => 'NODE-001',
+    'nombre' => 'Core Router 1',
+    'origen' => 'Manual',  // or 'Importacion'
+]);
+```
+
+<Warning>
+Elements created through imports should not be manually edited, as they may be overwritten on the next import cycle.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Operational Log" icon="book" href="/features/operational-log">
+    Link elements to log entries
+  </Card>
+  <Card title="CSV Import Setup" icon="file-import" href="/guides/inventory-import">
+    Configure import rules
+  </Card>
+  <Card title="Equipment Locations" icon="map-location-dot" href="/features/equipment-locations">
+    Manage physical locations
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/inventory">
+    View inventory API
+  </Card>
+</CardGroup>

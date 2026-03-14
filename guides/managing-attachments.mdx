@@ -1,0 +1,472 @@
+---
+title: 'Managing Attachments'
+description: 'Image uploads, file attachments, and automatic cleanup processes'
+icon: 'paperclip'
+---
+
+Bitácora Operativa handles two types of attachments: images (automatically normalized to PNG) and files (PDF, Office documents). This guide explains the upload, processing, and cleanup workflows.
+
+## Attachment Types
+
+### Images
+
+Images are processed through a normalization pipeline:
+
+```php
+// AdjuntoController.php:80-144
+private function guardarImagen(UploadedFile $file, int $usuarioId, ?int $entradaId): Adjunto
+{
+    // 1. Configuration
+    $config = $this->getImagenConfig();
+    $maxBytes = $config['max_mb'] * 1024 * 1024;
+    
+    // 2. Validate size
+    if ($file->getSize() > $maxBytes) {
+        abort(422, 'La imagen supera el tamaño máximo permitido.');
+    }
+    
+    // 3. Create GD image from any format
+    $binary = file_get_contents($file->getPathname());
+    $image = @imagecreatefromstring($binary);
+    if (!$image) abort(422, 'Archivo de imagen inválido.');
+    
+    // 4. Resize if exceeds max dimensions
+    $origW = imagesx($image);
+    $origH = imagesy($image);
+    if (($config['max_ancho'] && $origW > $config['max_ancho']) || 
+        ($config['max_alto'] && $origH > $config['max_alto'])) {
+        $ratioW = $config['max_ancho'] ? $config['max_ancho'] / $origW : 1;
+        $ratioH = $config['max_alto'] ? $config['max_alto'] / $origH : 1;
+        $ratio = min($ratioW, $ratioH);
+        $targetW = max(1, (int) round($origW * $ratio));
+        $targetH = max(1, (int) round($origH * $ratio));
+        
+        $resized = imagecreatetruecolor($targetW, $targetH);
+        imagealphablending($resized, false);
+        imagesavealpha($resized, true);
+        imagecopyresampled($resized, $image, 0, 0, 0, 0, 
+                          $targetW, $targetH, $origW, $origH);
+        imagedestroy($image);
+        $image = $resized;
+    }
+    
+    // 5. Convert to PNG with quality compression
+    $compression = $this->toPngCompression($config['calidad_png']);
+    ob_start();
+    imagepng($image, null, $compression);
+    $pngBinary = ob_get_clean();
+    imagedestroy($image);
+    
+    // 6. Save to storage
+    $uuid = (string) Str::uuid();
+    $dir = 'adjuntos/imagenes/' . now()->format('Y/m');
+    $path = "{$dir}/{$uuid}.png";
+    Storage::disk('public')->put($path, $pngBinary);
+    
+    // 7. Create database record
+    return Adjunto::create([
+        'entrada_id' => $entradaId,
+        'usuario_id' => $usuarioId,
+        'tipo' => 'imagen',
+        'nombre_original' => $file->getClientOriginalName(),
+        'mime_original' => $file->getClientMimeType(),
+        'tamano_bytes_original' => $file->getSize(),
+        'extension_final' => 'png',
+        'mime_final' => 'image/png',
+        'tamano_bytes_final' => strlen($pngBinary),
+        'ancho' => $targetW,
+        'alto' => $targetH,
+        'ruta' => $path,
+        'sha256' => hash('sha256', $pngBinary),
+    ]);
+}
+```
+
+**Why normalize to PNG?**
+- Consistent format for storage and display
+- Preserves transparency (alpha channel)
+- Predictable file sizes after compression
+- Prevents format-specific rendering issues
+
+### Files
+
+File attachments (PDF, Office documents) are stored as-is:
+
+```php
+// AdjuntoController.php:54-78
+private function guardarAdjunto(UploadedFile $file, string $tipo, int $usuarioId, ?int $entradaId): Adjunto
+{
+    if ($tipo === 'imagen') {
+        return $this->guardarImagen($file, $usuarioId, $entradaId);
+    }
+    
+    $uuid = (string) Str::uuid();
+    $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension() ?: 'bin');
+    $dir = 'adjuntos/archivos/' . now()->format('Y/m');
+    $path = "{$dir}/{$uuid}.{$extension}";
+    Storage::disk('public')->putFileAs($dir, $file, "{$uuid}.{$extension}");
+    
+    return Adjunto::create([
+        'entrada_id' => $entradaId,
+        'usuario_id' => $usuarioId,
+        'tipo' => 'archivo',
+        'nombre_original' => $file->getClientOriginalName(),
+        'mime_original' => $file->getClientMimeType(),
+        'tamano_bytes_original' => $file->getSize(),
+        'extension_final' => $extension,
+        'mime_final' => $file->getClientMimeType(),
+        'tamano_bytes_final' => $file->getSize(),
+        'ruta' => $path,
+        'sha256' => hash_file('sha256', $file->getPathname()),
+    ]);
+}
+```
+
+## Attachment Lifecycle
+
+### 1. Upload (Temporary)
+
+When a user uploads an attachment in the entry editor:
+
+```javascript
+// EntradaCreateView.vue:1128-1155 (image upload)
+const uploadImage = async (file) => {
+  if (!file) return;
+  uploadingImage.value = true;
+  uploadError.value = '';
+  
+  const formData = new FormData();
+  formData.append('file', file);
+  
+  try {
+    const response = await window.axios.post(
+      '/api/v1/adjuntos/imagen', 
+      formData
+    );
+    const adjunto = response.data?.data ?? response.data;
+    
+    // Store attachment metadata
+    adjuntosMeta.value.push(adjunto);
+    archivosAdjuntos.value.push(adjunto);
+    
+    // Insert image into editor
+    const url = `/storage/${adjunto.ruta}`;
+    editor.value.chain().focus().setImage({ src: url }).run();
+  } catch (error) {
+    uploadError.value = 'Error al subir imagen.';
+  } finally {
+    uploadingImage.value = false;
+  }
+};
+```
+
+**Database state**:
+```sql
+INSERT INTO adjuntos (
+  entrada_id,  -- NULL (temporary)
+  usuario_id,  -- Current user ID
+  tipo,        -- 'imagen' or 'archivo'
+  ruta,        -- storage path
+  ...
+);
+```
+
+### 2. Association (Entry Save)
+
+When the entry is saved, attachments are linked:
+
+```php
+// EntradaController.php:525-538
+if (array_key_exists('adjuntos', $data)) {
+    $ids = collect($data['adjuntos'] ?? [])
+        ->filter()
+        ->map(fn ($id) => (int) $id)
+        ->unique()
+        ->values();
+    
+    if ($ids->isNotEmpty()) {
+        Adjunto::whereIn('id', $ids)
+            ->whereNull('entrada_id')     // Only temporaries
+            ->where('usuario_id', $usuarioId)  // Only user's own
+            ->update(['entrada_id' => $entrada->id]);
+    }
+}
+```
+
+### 3. Deletion
+
+Attachments can be deleted:
+- During entry editing (before save)
+- When entry is updated (via `adjuntos_eliminar` array)
+- When entry is deleted (cascade)
+
+```php
+// EntradaController.php:393-413
+if (array_key_exists('adjuntos_eliminar', $data)) {
+    $ids = collect($data['adjuntos_eliminar'] ?? [])
+        ->filter()
+        ->map(fn ($id) => (int) $id)
+        ->unique()
+        ->values()
+        ->all();
+    
+    if (!empty($ids)) {
+        $adjuntos = Adjunto::where('entrada_id', $entrada->id)
+            ->whereIn('id', $ids)
+            ->get();
+        
+        foreach ($adjuntos as $adjunto) {
+            if ($adjunto->ruta) {
+                Storage::disk('public')->delete($adjunto->ruta);
+            }
+            $adjunto->delete();
+        }
+    }
+}
+```
+
+## Cleanup Process
+
+Temporary attachments (not linked to entries) are cleaned up automatically.
+
+### Cleanup Command
+
+```php
+// CleanupAdjuntosTemporales.php:1-49
+class CleanupAdjuntosTemporales extends Command
+{
+    protected $signature = 'adjuntos:cleanup 
+                           {--hours=24 : Antigüedad mínima en horas} 
+                           {--dry-run : Solo mostrar cuántos se eliminarían}';
+    
+    protected $description = 'Elimina adjuntos temporales (sin entrada_id) y archivos huérfanos en disco.';
+    
+    public function handle(): int
+    {
+        $service = app(CleanupAdjuntosTemporalesService::class);
+        $hours = (int) $this->option('hours');
+        
+        if ($hours <= 0) {
+            $this->error('El parámetro --hours debe ser mayor a 0.');
+            return self::FAILURE;
+        }
+        
+        // Preview mode
+        if ($this->option('dry-run')) {
+            $preview = $service->preview($hours);
+            $total = (int) ($preview['total'] ?? 0);
+            if ($total === 0) {
+                $this->info('No hay adjuntos temporales para limpiar.');
+                return self::SUCCESS;
+            }
+            $this->info("Se eliminarían {$total} candidato(s)...");
+            return self::SUCCESS;
+        }
+        
+        // Execute cleanup
+        $result = $service->cleanup($hours);
+        $deleted = (int) ($result['deleted'] ?? 0);
+        $this->info("Eliminados {$deleted} adjuntos temporales.");
+        return self::SUCCESS;
+    }
+}
+```
+
+### Scheduled Cleanup
+
+```php
+// app/Console/Kernel.php
+protected function schedule(Schedule $schedule)
+{
+    $schedule->command('adjuntos:cleanup --hours=24')
+             ->daily()
+             ->at('03:00');
+}
+```
+
+### Manual Cleanup (Admin UI)
+
+Administrators can trigger cleanup from the Configuration page:
+
+```javascript
+// ConfiguracionView.vue:365-414
+const runAdjuntosCleanup = async (dryRun = false) => {
+  cleanupLoading.value = true;
+  cleanupStatusMessage.value = '';
+  cleanupStatusType.value = '';
+  
+  try {
+    const response = await window.axios.post(
+      '/api/v1/admin/mantenimiento/cleanup-adjuntos',
+      {
+        hours: cleanupForm.hours,
+        dry_run: dryRun,
+      }
+    );
+    
+    const data = response.data;
+    if (dryRun) {
+      cleanupStatusMessage.value = `Se eliminarían ${
+        data.total || 0
+      } candidato(s).`;
+    } else {
+      cleanupStatusMessage.value = `Eliminados ${
+        data.deleted || 0
+      } adjuntos temporales.`;
+    }
+    cleanupStatusType.value = 'success';
+  } catch (error) {
+    cleanupStatusMessage.value = 'Error al ejecutar limpieza.';
+    cleanupStatusType.value = 'error';
+  } finally {
+    cleanupLoading.value = false;
+  }
+};
+```
+
+## Configuration
+
+Attachment settings are managed in `configuracion_sistema`:
+
+```typescript
+// System configuration keys
+interface AttachmentConfig {
+  // Images
+  'imagenes.max_mb': number;        // Max size (default: 2)
+  'imagenes.max_ancho': number;     // Max width px (default: 1920)
+  'imagenes.max_alto': number;      // Max height px (default: 1080)
+  'imagenes.calidad_png': number;   // Quality 0-100 (default: 90)
+  
+  // Files
+  'archivos.max_mb': number;        // Max size (default: 5, max: 10)
+  'archivos.pdf': boolean;          // Allow PDF
+  'archivos.doc': boolean;          // Allow DOC
+  'archivos.docx': boolean;         // Allow DOCX
+  'archivos.xls': boolean;          // Allow XLS
+  'archivos.xlsx': boolean;         // Allow XLSX
+  
+  // General
+  'max_adjuntos_por_entrada': number; // Max per entry (default: 15)
+}
+```
+
+**Reading config in frontend**:
+
+```javascript
+// EntradaCreateView.vue:855-998
+const config = reactive({
+  max_adjuntos_por_entrada: null,
+  imagenes_max_mb: null,
+  archivos_max_mb: null,
+  archivos_permitidos: {
+    pdf: true,
+    doc: true,
+    docx: true,
+    xls: true,
+    xlsx: true,
+  },
+});
+
+const archivoMaxMb = computed(() => {
+  const raw = Number(config.archivos_max_mb ?? 5);
+  if (!Number.isFinite(raw) || raw <= 0) return 5;
+  return Math.min(raw, 10);
+});
+
+const archivosPermitidos = computed(() => {
+  const permisos = config.archivos_permitidos || {};
+  return Object.keys(permisos).filter(
+    (ext) => isConfigTruthy(permisos[ext])
+  );
+});
+```
+
+## Storage Structure
+
+```bash
+storage/app/public/adjuntos/
+├── imagenes/
+│   ├── 2026/
+│   │   ├── 01/
+│   │   │   ├── {uuid}.png
+│   │   │   └── {uuid}.png
+│   │   ├── 02/
+│   │   └── 03/
+│   └── 2025/
+└── archivos/
+    ├── 2026/
+    │   ├── 01/
+    │   │   ├── {uuid}.pdf
+    │   │   ├── {uuid}.docx
+    │   │   └── {uuid}.xlsx
+    │   └── 02/
+    └── 2025/
+```
+
+## Database Schema
+
+```sql
+CREATE TABLE adjuntos (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  entrada_id BIGINT NULL,  -- NULL = temporary, NOT NULL = associated
+  usuario_id BIGINT NOT NULL,
+  tipo VARCHAR(50),  -- 'imagen' or 'archivo'
+  nombre_original VARCHAR(255),
+  mime_original VARCHAR(100),
+  tamano_bytes_original BIGINT,
+  extension_final VARCHAR(10),
+  mime_final VARCHAR(100),
+  tamano_bytes_final BIGINT,
+  ancho INT NULL,  -- Only for images
+  alto INT NULL,   -- Only for images
+  ruta TEXT,
+  sha256 VARCHAR(64),
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  FOREIGN KEY (entrada_id) REFERENCES entradas_bitacora(id) ON DELETE CASCADE,
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+  INDEX idx_temporal (entrada_id, created_at),
+  INDEX idx_usuario (usuario_id)
+);
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Image Optimization">
+    - Set reasonable max dimensions (1920x1080 balances quality and size)
+    - Use PNG quality 85-95 for best compression/quality ratio
+    - Monitor disk usage if users upload many high-res images
+  </Accordion>
+
+  <Accordion title="Cleanup Schedule">
+    - Run daily cleanup at low-traffic hours (e.g., 3 AM)
+    - Use 24-hour threshold to allow draft entries to be completed
+    - Monitor cleanup logs for orphaned files
+  </Accordion>
+
+  <Accordion title="File Type Restrictions">
+    - Only enable file types your organization needs
+    - Disable executable formats for security
+    - Use server-side validation (never trust client)
+  </Accordion>
+
+  <Accordion title="Storage Management">
+    - Year/month directory structure prevents huge single directories
+    - UUID filenames prevent conflicts and info disclosure
+    - Keep original filename for user reference
+    - Store SHA-256 hash to detect duplicates
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Creating Entries" icon="file-pen" href="/guides/creating-entries">
+    Learn the full entry creation workflow
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Manage attachment limits and file types
+  </Card>
+</CardGroup>

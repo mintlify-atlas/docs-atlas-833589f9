@@ -1,0 +1,350 @@
+---
+title: 'Attachments'
+description: 'Upload and manage file attachments'
+---
+
+## Overview
+
+The attachments API allows authenticated users to upload images and files, then associate them with operational log entries. All attachment endpoints require authentication.
+
+## Upload Image
+
+```http
+POST /api/v1/adjuntos/imagen
+```
+
+Upload an image file. Images are automatically processed, resized, and converted to PNG format.
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+**Content-Type**: `multipart/form-data`
+
+### Request Parameters
+
+<ParamField body="file" type="file" required>
+  Image file to upload (JPEG, PNG, GIF, etc.)
+</ParamField>
+
+### Image Processing
+
+Uploaded images are automatically:
+1. Validated for proper image format
+2. Resized if dimensions exceed configured limits
+3. Converted to PNG format
+4. Compressed based on quality settings
+
+**Default Configuration** (from `.env`):
+- Max file size: 2 MB
+- Max width: 1920 px
+- Max height: 1080 px
+- PNG quality: 90%
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/adjuntos/imagen" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -F "file=@/path/to/image.jpg"
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 12,
+    "tipo": "imagen",
+    "nombre_original": "screenshot.jpg",
+    "mime_original": "image/jpeg",
+    "tamano_bytes_original": 2048576,
+    "extension_final": "png",
+    "mime_final": "image/png",
+    "tamano_bytes_final": 1234567,
+    "ancho": 1920,
+    "alto": 1080,
+    "ruta": "adjuntos/imagenes/2026/03/a1b2c3d4-e5f6-7890-abcd-ef1234567890.png",
+    "url": "https://your-domain.com/storage/adjuntos/imagenes/2026/03/a1b2c3d4-e5f6-7890-abcd-ef1234567890.png",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "usuario_id": 1,
+    "entrada_id": null,
+    "created_at": "2026-03-14T10:30:00.000000Z"
+  }
+}
+```
+
+<ResponseField name="id" type="integer">
+  Attachment ID
+</ResponseField>
+
+<ResponseField name="tipo" type="string">
+  Attachment type (`imagen` or `archivo`)
+</ResponseField>
+
+<ResponseField name="nombre_original" type="string">
+  Original filename
+</ResponseField>
+
+<ResponseField name="mime_original" type="string">
+  Original MIME type
+</ResponseField>
+
+<ResponseField name="tamano_bytes_original" type="integer">
+  Original file size in bytes
+</ResponseField>
+
+<ResponseField name="extension_final" type="string">
+  Final file extension after processing
+</ResponseField>
+
+<ResponseField name="mime_final" type="string">
+  Final MIME type after processing
+</ResponseField>
+
+<ResponseField name="tamano_bytes_final" type="integer">
+  Final file size in bytes
+</ResponseField>
+
+<ResponseField name="ancho" type="integer">
+  Image width in pixels (images only)
+</ResponseField>
+
+<ResponseField name="alto" type="integer">
+  Image height in pixels (images only)
+</ResponseField>
+
+<ResponseField name="ruta" type="string">
+  Storage path (relative)
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  Public URL to access the file
+</ResponseField>
+
+<ResponseField name="sha256" type="string">
+  SHA-256 hash of the final file
+</ResponseField>
+
+<ResponseField name="usuario_id" type="integer">
+  ID of the user who uploaded the file
+</ResponseField>
+
+<ResponseField name="entrada_id" type="integer">
+  Entry ID (null until associated with an entry)
+</ResponseField>
+
+## Upload File
+
+```http
+POST /api/v1/adjuntos/archivo
+```
+
+Upload a non-image file (PDF, Excel, Word, etc.).
+
+**Authentication**: Required (role: `operador` or `administrador`)
+
+**Content-Type**: `multipart/form-data`
+
+### Request Parameters
+
+<ParamField body="file" type="file" required>
+  File to upload (PDF, XLSX, DOCX, TXT, etc.)
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/api/v1/adjuntos/archivo" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -F "file=@/path/to/document.pdf"
+```
+
+### Response
+
+```json
+{
+  "data": {
+    "id": 13,
+    "tipo": "archivo",
+    "nombre_original": "manual.pdf",
+    "mime_original": "application/pdf",
+    "tamano_bytes_original": 524288,
+    "extension_final": "pdf",
+    "mime_final": "application/pdf",
+    "tamano_bytes_final": 524288,
+    "ancho": null,
+    "alto": null,
+    "ruta": "adjuntos/archivos/2026/03/b2c3d4e5-f6a7-8901-bcde-f12345678901.pdf",
+    "url": "https://your-domain.com/storage/adjuntos/archivos/2026/03/b2c3d4e5-f6a7-8901-bcde-f12345678901.pdf",
+    "sha256": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+    "usuario_id": 1,
+    "entrada_id": null,
+    "created_at": "2026-03-14T10:35:00.000000Z"
+  }
+}
+```
+
+## Delete Attachment
+
+```http
+DELETE /api/v1/adjuntos/{id}
+```
+
+Delete an attachment. Users can only delete their own unassociated attachments, or attachments from entries they can edit.
+
+**Authentication**: Required
+
+<ParamField path="id" type="integer" required>
+  Attachment ID
+</ParamField>
+
+### Example Request
+
+```bash
+curl -X DELETE "https://your-domain.com/api/v1/adjuntos/12" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session"
+```
+
+### Response
+
+**HTTP Status**: `204 No Content`
+
+## Attachment Workflow
+
+### 1. Upload Attachments
+
+First, upload files independently of entries:
+
+```javascript
+const imageFile = document.getElementById('imageInput').files[0];
+const formData = new FormData();
+formData.append('file', imageFile);
+
+const imageResponse = await fetch('/api/v1/adjuntos/imagen', {
+  method: 'POST',
+  headers: {
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: formData
+});
+
+const imageData = await imageResponse.json();
+const imageId = imageData.data.id;
+```
+
+### 2. Associate with Entry
+
+Then reference the attachment IDs when creating or updating an entry:
+
+```javascript
+const entryData = {
+  titulo: "Mantenimiento completado",
+  cuerpo_texto: "Ver fotos adjuntas",
+  fecha_inicio: "2026-03-14 10:00:00",
+  entrada_criterio_id: 1,
+  entrada_impacto_id: 2,
+  adjuntos: [imageId, 13] // Reference uploaded attachment IDs
+};
+
+await fetch('/api/v1/entradas', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify(entryData)
+});
+```
+
+### 3. Temporary Attachments
+
+Attachments with `entrada_id = null` are considered temporary. The system periodically cleans up old temporary attachments that were never associated with an entry.
+
+## Storage Organization
+
+Attachments are organized by type and date:
+
+```text
+storage/
+  adjuntos/
+    imagenes/
+      2026/
+        03/
+          {uuid}.png
+    archivos/
+      2026/
+        03/
+          {uuid}.pdf
+          {uuid}.xlsx
+```
+
+## Security Features
+
+### Image Validation
+
+Images are validated using GD library:
+- File must be a valid image format
+- Corrupted images are rejected
+- PHP `imagecreatefromstring()` ensures file is truly an image
+
+### File Integrity
+
+All files include SHA-256 hashes:
+- Detect duplicate uploads
+- Verify file integrity
+- Audit trail for security
+
+### Access Control
+
+- Only authenticated users can upload
+- Users can only delete their own unassociated attachments
+- Entry-associated attachments require entry edit permissions to delete
+
+## Error Responses
+
+### Image Too Large
+
+```json
+{
+  "message": "La imagen supera el tamaño máximo permitido."
+}
+```
+
+### Invalid Image
+
+```json
+{
+  "message": "Archivo de imagen inválido."
+}
+```
+
+### Missing GD Extension
+
+```json
+{
+  "message": "La extensión GD no está disponible en el servidor."
+}
+```
+
+### Unauthorized Delete
+
+```json
+{
+  "message": "Forbidden."
+}
+```
+
+## Configuration
+
+Image processing settings can be configured in the database via system configuration:
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `imagenes.max_mb` | 2 | Maximum image size in MB |
+| `imagenes.max_ancho` | 1920 | Maximum width in pixels |
+| `imagenes.max_alto` | 1080 | Maximum height in pixels |
+| `imagenes.calidad_png` | 90 | PNG quality (0-100) |
+
+Administrators can update these via the configuration API.

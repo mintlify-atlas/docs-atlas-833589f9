@@ -1,0 +1,300 @@
+---
+title: 'Environment Configuration'
+description: 'Configure environment variables for Bitácora Operativa'
+---
+
+## Overview
+
+Bitácora Operativa uses Laravel's `.env` file for environment-specific configuration. This file contains sensitive information and should never be committed to version control.
+
+## Initial Setup
+
+<Steps>
+  <Step title="Copy environment template">
+    ```bash
+    cp .env.example .env
+    ```
+  </Step>
+  
+  <Step title="Generate application key">
+    ```bash
+    php artisan key:generate
+    ```
+    
+    This creates a secure encryption key used by Laravel for session encryption and other security features.
+  </Step>
+  
+  <Step title="Configure environment variables">
+    Edit `.env` file with your specific values (see sections below).
+  </Step>
+</Steps>
+
+## Core Application Settings
+
+### APP_* Variables
+
+```bash
+APP_NAME=Laravel
+APP_ENV=local
+APP_KEY=base64:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+APP_DEBUG=true
+APP_URL=http://localhost
+```
+
+<Warning>
+  **Production settings:**
+  - Set `APP_ENV=production`
+  - Set `APP_DEBUG=false` (prevents sensitive error information from being displayed)
+  - Set `APP_URL` to your actual domain (e.g., `https://bitacora.example.com`)
+</Warning>
+
+**Variable Descriptions:**
+
+| Variable | Description | Development | Production |
+|----------|-------------|-------------|------------|
+| `APP_NAME` | Application name shown in UI | `Laravel` | Your organization name |
+| `APP_ENV` | Environment identifier | `local` | `production` |
+| `APP_KEY` | Encryption key (auto-generated) | Auto | Auto |
+| `APP_DEBUG` | Show detailed errors | `true` | `false` |
+| `APP_URL` | Base URL of application | `http://localhost` | `https://your-domain.com` |
+
+## Database Configuration
+
+### DB_* Variables
+
+```bash
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=laravel
+DB_USERNAME=root
+DB_PASSWORD=
+```
+
+**Variable Descriptions:**
+
+| Variable | Description | Example |
+|----------|-------------|----------|
+| `DB_CONNECTION` | Database driver | `mysql` |
+| `DB_HOST` | Database server host | `127.0.0.1` or `localhost` |
+| `DB_PORT` | Database server port | `3306` (MySQL default) |
+| `DB_DATABASE` | Database name | `bitacora_operativa` |
+| `DB_USERNAME` | Database user | `bitacora_user` |
+| `DB_PASSWORD` | Database password | Strong password |
+
+<Note>
+  Ensure the database exists before running migrations. The user must have full privileges on the database.
+</Note>
+
+## Logging Configuration
+
+```bash
+LOG_CHANNEL=stack
+LOG_DEPRECATIONS_CHANNEL=null
+LOG_LEVEL=debug
+```
+
+**Recommended for production:**
+```bash
+LOG_LEVEL=error
+```
+
+## Storage and Session Configuration
+
+### Storage Drivers
+
+```bash
+BROADCAST_DRIVER=log
+CACHE_DRIVER=file
+FILESYSTEM_DISK=local
+QUEUE_CONNECTION=sync
+SESSION_DRIVER=file
+SESSION_LIFETIME=120
+```
+
+**Variable Descriptions:**
+
+| Variable | Description | Default | Production Options |
+|----------|-------------|---------|-------------------|
+| `CACHE_DRIVER` | Cache storage | `file` | `redis`, `memcached` for better performance |
+| `FILESYSTEM_DISK` | File storage | `local` | `local` (stores in `storage/app`) |
+| `QUEUE_CONNECTION` | Queue driver | `sync` | `redis`, `database` for async processing |
+| `SESSION_DRIVER` | Session storage | `file` | `redis`, `database` for load-balanced setups |
+| `SESSION_LIFETIME` | Session duration (minutes) | `120` | Adjust based on security requirements |
+
+<Note>
+  File-based drivers (`file`) are suitable for single-server deployments. For multi-server or high-traffic production environments, consider `redis` or `memcached`.
+</Note>
+
+## Rate Limiting Configuration
+
+### RATE_LIMIT_* Variables
+
+<Warning>
+  **Enable rate limiting in production** to protect against abuse and DDoS attacks.
+</Warning>
+
+```bash
+# API Rate Limiting
+RATE_LIMIT_API_ENABLED=false
+RATE_LIMIT_API_MAX_ATTEMPTS=6000
+RATE_LIMIT_API_DECAY_MINUTES=1
+
+# Login Rate Limiting
+RATE_LIMIT_LOGIN_ENABLED=false
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+
+**API Rate Limiting:**
+
+| Variable | Description | Development | Production |
+|----------|-------------|-------------|------------|
+| `RATE_LIMIT_API_ENABLED` | Enable API rate limiting | `false` | `true` |
+| `RATE_LIMIT_API_MAX_ATTEMPTS` | Max requests per window | `6000` | `60-600` (adjust based on usage) |
+| `RATE_LIMIT_API_DECAY_MINUTES` | Time window (minutes) | `1` | `1` |
+
+**Login Rate Limiting:**
+
+| Variable | Description | Development | Production |
+|----------|-------------|-------------|------------|
+| `RATE_LIMIT_LOGIN_ENABLED` | Enable login rate limiting | `false` | `true` |
+| `RATE_LIMIT_LOGIN_MAX_ATTEMPTS` | Max login attempts | `50` | `5-10` |
+| `RATE_LIMIT_LOGIN_DECAY_SECONDS` | Lockout duration (seconds) | `60` | `300-600` |
+
+**Production Recommendations:**
+
+```bash
+# Recommended production values
+RATE_LIMIT_API_ENABLED=true
+RATE_LIMIT_API_MAX_ATTEMPTS=60
+RATE_LIMIT_API_DECAY_MINUTES=1
+
+RATE_LIMIT_LOGIN_ENABLED=true
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=5
+RATE_LIMIT_LOGIN_DECAY_SECONDS=300
+```
+
+<Note>
+  After changing rate limit settings, clear the application cache:
+  ```bash
+  php artisan optimize:clear
+  ```
+</Note>
+
+## Mail Configuration
+
+```bash
+MAIL_MAILER=smtp
+MAIL_HOST=mailpit
+MAIL_PORT=1025
+MAIL_USERNAME=null
+MAIL_PASSWORD=null
+MAIL_ENCRYPTION=null
+MAIL_FROM_ADDRESS="hello@example.com"
+MAIL_FROM_NAME="${APP_NAME}"
+```
+
+<Note>
+  Configure mail settings if your application needs to send emails (password resets, notifications, etc.).
+</Note>
+
+## Cache Configuration (Optional)
+
+### Redis
+
+```bash
+REDIS_HOST=127.0.0.1
+REDIS_PASSWORD=null
+REDIS_PORT=6379
+```
+
+### Memcached
+
+```bash
+MEMCACHED_HOST=127.0.0.1
+```
+
+## Frontend Configuration (Vite)
+
+```bash
+VITE_APP_NAME="${APP_NAME}"
+```
+
+Vite variables are embedded during build time (`npm run build`).
+
+## Complete Production Example
+
+```bash
+# Application
+APP_NAME="Bitácora Operativa"
+APP_ENV=production
+APP_KEY=base64:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+APP_DEBUG=false
+APP_URL=https://bitacora.example.com
+
+# Logging
+LOG_CHANNEL=stack
+LOG_DEPRECATIONS_CHANNEL=null
+LOG_LEVEL=error
+
+# Database
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=bitacora_prod
+DB_USERNAME=bitacora_user
+DB_PASSWORD=secure_password_here
+
+# Drivers
+BROADCAST_DRIVER=log
+CACHE_DRIVER=redis
+FILESYSTEM_DISK=local
+QUEUE_CONNECTION=redis
+SESSION_DRIVER=redis
+SESSION_LIFETIME=120
+
+# Redis
+REDIS_HOST=127.0.0.1
+REDIS_PASSWORD=null
+REDIS_PORT=6379
+
+# Mail
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.example.com
+MAIL_PORT=587
+MAIL_USERNAME=noreply@example.com
+MAIL_PASSWORD=mail_password_here
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS="noreply@example.com"
+MAIL_FROM_NAME="${APP_NAME}"
+
+# Rate Limiting (IMPORTANT FOR PRODUCTION)
+RATE_LIMIT_API_ENABLED=true
+RATE_LIMIT_API_MAX_ATTEMPTS=60
+RATE_LIMIT_API_DECAY_MINUTES=1
+
+RATE_LIMIT_LOGIN_ENABLED=true
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=5
+RATE_LIMIT_LOGIN_DECAY_SECONDS=300
+
+# Frontend
+VITE_APP_NAME="${APP_NAME}"
+```
+
+## Security Best Practices
+
+<Warning>
+  - Never commit `.env` to version control
+  - Use strong, unique passwords for `DB_PASSWORD`
+  - Regenerate `APP_KEY` for each environment
+  - Restrict `.env` file permissions: `chmod 600 .env`
+  - Enable rate limiting in production
+  - Set `APP_DEBUG=false` in production
+</Warning>
+
+## Next Steps
+
+<Card title="Database Setup" icon="database" href="/deployment/database">
+  Set up MySQL and run migrations to create the database schema
+</Card>

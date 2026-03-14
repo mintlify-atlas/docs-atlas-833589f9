@@ -1,0 +1,209 @@
+---
+title: 'Authentication'
+description: 'Session-based authentication with Laravel Sanctum'
+---
+
+## Overview
+
+Bitácora Operativa uses **Laravel Sanctum** for session-based authentication. This provides a simple, secure way to authenticate SPA (Single Page Application) requests.
+
+## Authentication Flow
+
+### 1. CSRF Cookie
+
+Before making authenticated requests, obtain a CSRF token:
+
+```bash
+GET /sanctum/csrf-cookie
+```
+
+This sets the `XSRF-TOKEN` cookie that must be included in subsequent requests.
+
+### 2. Login
+
+Authenticate with user credentials:
+
+```bash
+POST /login
+```
+
+<ParamField body="email" type="string" required>
+  User email address
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  User password
+</ParamField>
+
+<ParamField body="remember" type="boolean" default="false">
+  Whether to remember the user session
+</ParamField>
+
+#### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/login" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "XSRF-TOKEN=your-csrf-token" \
+  -d '{
+    "email": "usuario@example.com",
+    "password": "password123",
+    "remember": true
+  }'
+```
+
+#### Success Response
+
+```json
+{
+  "message": "Login exitoso"
+}
+```
+
+#### Error Response
+
+```json
+{
+  "message": "Las credenciales proporcionadas son incorrectas."
+}
+```
+
+### 3. Get Current User
+
+Retrieve authenticated user information:
+
+```bash
+GET /api/v1/me
+```
+
+**Authentication Required**: Yes
+
+#### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/me" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session-cookie; XSRF-TOKEN=your-csrf-token"
+```
+
+#### Response
+
+```json
+{
+  "data": {
+    "id": 1,
+    "nombre": "Juan Pérez",
+    "email": "juan.perez@example.com",
+    "activo": 1,
+    "created_at": "2026-01-01T00:00:00.000000Z",
+    "updated_at": "2026-03-14T10:30:00.000000Z",
+    "roles": [
+      {
+        "id": 2,
+        "name": "operador",
+        "guard_name": "web"
+      }
+    ]
+  }
+}
+```
+
+<ResponseField name="id" type="integer">
+  User ID
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  User's full name
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  User's email address
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  User active status (0 = inactive, 1 = active)
+</ResponseField>
+
+<ResponseField name="roles" type="array">
+  Array of roles assigned to the user
+</ResponseField>
+
+### 4. Logout
+
+End the authenticated session:
+
+```bash
+POST /logout
+```
+
+**Authentication Required**: Yes
+
+#### Example Request
+
+```bash
+curl -X POST "https://your-domain.com/logout" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session-cookie; XSRF-TOKEN=your-csrf-token"
+```
+
+#### Response
+
+```json
+{
+  "message": "Logout exitoso"
+}
+```
+
+## User Roles
+
+The system supports the following roles:
+
+| Role | Permissions |
+|------|-------------|
+| `administrador` | Full access to all features including admin endpoints |
+| `operador` | Can create, edit, and manage entries |
+| `invitado` | Read-only access to published entries |
+| `publico` | Unauthenticated users (limited access based on system configuration) |
+
+## Protected Endpoints
+
+Endpoints requiring authentication return `401 Unauthorized` if not authenticated:
+
+```json
+{
+  "message": "Unauthenticated."
+}
+```
+
+Endpoints requiring specific roles return `403 Forbidden` if the user lacks permissions:
+
+```json
+{
+  "message": "No autorizado."
+}
+```
+
+## CSRF Protection
+
+All state-changing requests (POST, PUT, DELETE) require:
+
+1. The `XSRF-TOKEN` cookie (obtained from `/sanctum/csrf-cookie`)
+2. The `X-XSRF-TOKEN` header with the token value
+
+Single-page applications automatically handle this when properly configured.
+
+## Session Management
+
+- Sessions expire based on `SESSION_LIFETIME` configuration (default: 120 minutes)
+- The `remember` parameter extends the session lifetime
+- Sessions are stored server-side (file, database, or Redis)
+- Session cookies are httpOnly and secure (in production)
+
+## Best Practices
+
+1. **Always use HTTPS** in production to protect session cookies
+2. **Obtain CSRF token** before making authenticated requests
+3. **Handle 401/403 responses** by redirecting to login
+4. **Refresh sessions** for long-running applications
+5. **Clear sessions** on logout to prevent session fixation

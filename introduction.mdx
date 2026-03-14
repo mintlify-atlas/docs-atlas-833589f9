@@ -1,0 +1,325 @@
+---
+title: Introduction
+description: Overview of Bitácora Operativa - A comprehensive operational log system with integrated inventory and equipment management
+---
+
+## What is Bitácora Operativa?
+
+Bitácora Operativa is a web application designed to register, publish, and query operational events with comprehensive integration of network inventory, technical locations, and external system references. Built with modern technologies, it provides a robust platform for operational event management with enterprise-grade features.
+
+<Info>
+The system uses a decoupled architecture with a Laravel 10 REST API backend and a Vue 3 Single Page Application (SPA) frontend, ensuring scalability and maintainability.
+</Info>
+
+## Architecture
+
+Bitácora Operativa follows a modern full-stack architecture:
+
+```mermaid
+graph LR
+    A[Vue 3 SPA] -->|API Requests| B[Laravel 10 API]
+    B -->|Queries| C[MySQL 8]
+    B -->|Authentication| D[Laravel Sanctum]
+    B -->|Authorization| E[Spatie Permissions]
+```
+
+### Backend: Laravel 10
+
+The backend serves as a RESTful API located at `/api/v1/*` and delivers the SPA at the root path (`/`).
+
+**Key Backend Features:**
+- RESTful API architecture
+- Session-based authentication with CSRF protection via Laravel Sanctum
+- Role-based access control using Spatie Laravel Permission
+- Rate limiting for API and login endpoints
+- File upload handling with image normalization
+- Automated cleanup commands for temporary files
+
+### Frontend: Vue 3 + Vite
+
+The frontend is a Single Page Application built with Vue 3, using Vue Router for client-side routing.
+
+**Frontend Stack:**
+- **Vue 3**: Progressive JavaScript framework
+- **Vite**: Next-generation frontend tooling
+- **Vue Router 5**: Client-side routing
+- **Tailwind CSS**: Utility-first CSS framework
+- **TipTap**: WYSIWYG editor for rich text content
+- **Chart.js**: Data visualization
+- **Axios**: HTTP client for API communication
+
+## Technology Stack
+
+<CardGroup cols={2}>
+  <Card title="Backend" icon="server">
+    - **Framework**: Laravel 10
+    - **Language**: PHP 8.1+
+    - **Database**: MySQL 8
+    - **Auth**: Laravel Sanctum
+    - **Permissions**: Spatie Roles/Permissions
+  </Card>
+  
+  <Card title="Frontend" icon="browser">
+    - **Framework**: Vue 3
+    - **Build Tool**: Vite 5
+    - **Router**: Vue Router 5
+    - **Styling**: Tailwind CSS + Alpine.js
+    - **Editor**: TipTap (WYSIWYG)
+  </Card>
+  
+  <Card title="Database" icon="database">
+    - **Engine**: MySQL 8
+    - **Migrations**: Laravel migration system
+    - **Seeding**: Comprehensive seeders for initial data
+  </Card>
+  
+  <Card title="Development" icon="code">
+    - **Package Manager**: Composer (PHP), npm (JS)
+    - **Optional**: Podman + Makefile for containerization
+    - **Hot Reload**: Vite HMR for rapid development
+  </Card>
+</CardGroup>
+
+## Key Modules
+
+Bitácora Operativa is organized into several integrated business modules:
+
+### 1. Operational Log (Bitácora)
+
+The core module for creating, editing, and publishing operational entries.
+
+**Features:**
+- Draft and publish workflow
+- Rich text editor with image embedding
+- File attachments (images and documents)
+- Operational classification (criteria/impact)
+- Timestamp tracking for events
+- Public timeline view (configurable)
+
+### 2. Network Inventory (Inventario NMS/EMS)
+
+Manages network management system inventory with detailed element types.
+
+**Element Types:**
+- Nodes (`nodo`)
+- Links (`enlace`)
+- Services (`servicio`)
+- Tunnels (`tunel`)
+
+**Features:**
+- Network domains and element management
+- CSV import rules with validation
+- Import execution history and error tracking
+- Association with operational log entries
+
+### 3. Technical Locations & Equipment
+
+SAP-like hierarchical structure for managing technical locations and equipment.
+
+**Features:**
+- Multi-level location hierarchy
+- Equipment catalog with classification
+- Custom detail levels per location type
+- SAP PM-compatible data import (ZPM017)
+
+### 4. PM Matrix (Preventive Maintenance)
+
+Maintenance planning matrix based on SAP PM concepts.
+
+**Components:**
+- Order classes (`clase de orden PM`)
+- Activity classes (`clase de actividad PM`)
+- Association matrix between orders and activities
+
+### 5. External Systems Integration
+
+Manage references to external ticketing and tracking systems.
+
+**Features:**
+- System catalog with regex validation patterns
+- Reference validation on entry creation
+- Support for multiple external systems per entry
+
+### 6. Operational Catalogs
+
+Customizable catalogs for operational classification:
+
+- **Criteria Catalog**: Classification criteria for events
+- **Impact Catalog**: Impact level definitions
+- Both catalogs support active/inactive status
+
+### 7. User Management & Roles
+
+Role-based access control with granular permissions.
+
+**Default Roles:**
+- **Administrator**: Full system access including catalog management
+- **Operator**: Create, edit, and publish operational entries
+
+## Database Schema
+
+The system uses a comprehensive database schema with 12 consolidated migrations:
+
+<Steps>
+  <Step title="Users & Authentication">
+    User accounts and Laravel Sanctum tokens
+  </Step>
+  <Step title="Permissions">
+    Spatie roles and permissions tables
+  </Step>
+  <Step title="System Configuration">
+    Application settings and preferences
+  </Step>
+  <Step title="Technical Locations & Equipment">
+    SAP-like hierarchical structure
+  </Step>
+  <Step title="Operational Catalogs">
+    Criteria and impact classifications
+  </Step>
+  <Step title="PM Matrix">
+    Preventive maintenance order/activity matrix
+  </Step>
+  <Step title="Log Entries">
+    Operational log entries and relationships
+  </Step>
+  <Step title="Attachments">
+    File and image attachment management
+  </Step>
+  <Step title="Inventory Catalogs">
+    Network domains and element type definitions
+  </Step>
+  <Step title="Import Rules">
+    CSV import rules and execution logs
+  </Step>
+  <Step title="Inventory Elements">
+    Network elements (nodes, links, services, tunnels)
+  </Step>
+  <Step title="External Systems">
+    External system definitions and references
+  </Step>
+</Steps>
+
+## API Structure
+
+The API follows RESTful principles with clear separation between public and protected endpoints:
+
+### Public Endpoints
+
+- Operational log entries (list/detail)
+- Active catalogs (criteria, impacts, PM)
+- Active external systems
+- Public system configuration
+- Active inventory elements
+- Active technical locations and equipment
+- Location detail level catalog
+
+### Protected Endpoints (Operator/Administrator)
+
+- CRUD operations for log entries
+- Publish/unpublish entries
+- File attachments (images/files)
+- External reference management
+- User profile configuration (including password change)
+
+### Administrator-Only Endpoints
+
+- Operational catalog management
+- PM matrix management (orders, activities, matrix)
+- External system configuration
+- Network inventory management
+- Import rule configuration and execution/reversal
+- Technical location and equipment management
+- SAP data import (`importar-zpm017`)
+- Data cleanup utilities
+- Temporary attachment maintenance
+- System configuration management
+- User and role management
+
+<Note>
+For a complete API reference, see the Laravel routes documentation at `docs/guias/LaravelRutas.md` in the source repository.
+</Note>
+
+## Main SPA Routes
+
+The Vue 3 SPA provides the following main routes:
+
+```javascript
+// Public Routes
+/timeline           // Public operational log timeline
+/login              // User authentication
+
+// Protected Routes
+/dashboard          // User dashboard
+/entradas/nueva     // Create new entry
+/entradas/:id       // View entry detail
+/entradas/:id/editar // Edit entry
+/entradas/gestion   // Entry management
+
+// Administration
+/inventario-redes        // Network inventory
+/importaciones-reglas    // Import rules
+/ubicaciones-equipos     // Locations & equipment
+/catalogos-tecnicos      // Technical catalogs
+/sistemas-externos       // External systems
+/pm-matriz              // PM matrix
+/usuarios-roles         // User & role management
+/configuracion          // System configuration
+```
+
+## Rate Limiting
+
+The system includes configurable rate limiting to protect against abuse:
+
+<CodeGroup>
+```bash API Rate Limiting
+RATE_LIMIT_API_ENABLED=true
+RATE_LIMIT_API_MAX_ATTEMPTS=6000
+RATE_LIMIT_API_DECAY_MINUTES=1
+```
+
+```bash Login Rate Limiting
+RATE_LIMIT_LOGIN_ENABLED=true
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+</CodeGroup>
+
+<Warning>
+After changing rate limit settings, run `php artisan optimize:clear` to apply the changes.
+</Warning>
+
+## File Storage & Cleanup
+
+Attachments and import files are managed with automatic cleanup capabilities:
+
+**Storage Locations:**
+- Attachments: `storage/app/public/adjuntos/*`
+- Import files: `storage/app/imports/*`
+
+**Cleanup Commands:**
+
+```bash
+# Dry run (preview)
+php artisan adjuntos:cleanup --hours=24 --dry-run
+php artisan imports:cleanup --hours=24 --dry-run
+
+# Execute cleanup
+php artisan adjuntos:cleanup --hours=24
+php artisan imports:cleanup --hours=24
+```
+
+<Tip>
+Cleanup is also available through the UI at **Configuration > System Configuration > Maintenance** (administrator only).
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get up and running in minutes with our quick start guide
+  </Card>
+  
+  <Card title="Installation" icon="download" href="/installation">
+    Detailed installation instructions for development and production
+  </Card>
+</CardGroup>

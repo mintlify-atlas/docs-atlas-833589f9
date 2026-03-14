@@ -1,0 +1,492 @@
+---
+title: 'Production Checklist'
+description: 'Pre-deployment security and configuration checklist for production environments'
+---
+
+## Overview
+
+Before deploying Bitácora Operativa to production, ensure all security measures and configurations are properly set. This checklist helps prevent common security vulnerabilities and performance issues.
+
+## Pre-Deployment Checklist
+
+### Server Requirements
+
+<Steps>
+  <Step title="Verify server specifications">
+    - [ ] PHP 8.1+ installed with all required extensions (including `gd`)
+    - [ ] Composer installed
+    - [ ] Node.js 20+ installed
+    - [ ] MySQL 8.0+ installed and running
+    - [ ] Web server (Nginx/Apache) configured
+    - [ ] SSL certificate installed for HTTPS
+  </Step>
+  
+  <Step title="Configure web server">
+    - [ ] Document root points to `/path/to/bitacora-operativa/public/`
+    - [ ] `.htaccess` enabled (Apache) or rewrite rules configured (Nginx)
+    - [ ] PHP-FPM configured with appropriate pool settings
+    - [ ] Server hardening completed (disable directory listing, etc.)
+  </Step>
+</Steps>
+
+## Environment Configuration
+
+### Critical Security Settings
+
+<Warning>
+  **These settings are mandatory for production environments**
+</Warning>
+
+<Steps>
+  <Step title="Application environment">
+    Verify `.env` contains production-safe values:
+    
+    ```bash
+    APP_ENV=production
+    APP_DEBUG=false
+    APP_URL=https://your-domain.com
+    ```
+    
+    - [ ] `APP_ENV` set to `production`
+    - [ ] `APP_DEBUG` set to `false` (prevents sensitive error information from being displayed)
+    - [ ] `APP_URL` uses HTTPS protocol
+    - [ ] `APP_KEY` generated and unique for this environment
+  </Step>
+  
+  <Step title="Database configuration">
+    ```bash
+    DB_CONNECTION=mysql
+    DB_HOST=127.0.0.1
+    DB_PORT=3306
+    DB_DATABASE=bitacora_prod
+    DB_USERNAME=bitacora_user
+    DB_PASSWORD=strong_secure_password
+    ```
+    
+    - [ ] Database credentials use strong passwords
+    - [ ] Database user has minimum required privileges
+    - [ ] Database connection uses localhost or secure network
+  </Step>
+  
+  <Step title="Rate limiting enabled">
+    ```bash
+    RATE_LIMIT_API_ENABLED=true
+    RATE_LIMIT_API_MAX_ATTEMPTS=60
+    RATE_LIMIT_API_DECAY_MINUTES=1
+    
+    RATE_LIMIT_LOGIN_ENABLED=true
+    RATE_LIMIT_LOGIN_MAX_ATTEMPTS=5
+    RATE_LIMIT_LOGIN_DECAY_SECONDS=300
+    ```
+    
+    - [ ] `RATE_LIMIT_API_ENABLED=true`
+    - [ ] `RATE_LIMIT_LOGIN_ENABLED=true`
+    - [ ] Login attempts limited to 5-10 per 5 minutes
+    - [ ] API rate limits appropriate for expected traffic
+  </Step>
+</Steps>
+
+### Additional Configuration
+
+<Steps>
+  <Step title="Logging configuration">
+    ```bash
+    LOG_CHANNEL=stack
+    LOG_LEVEL=error
+    ```
+    
+    - [ ] Log level set to `error` or `warning` (not `debug`)
+    - [ ] Log rotation configured (via logrotate or similar)
+  </Step>
+  
+  <Step title="Session and cache drivers">
+    For single-server deployments:
+    ```bash
+    SESSION_DRIVER=file
+    CACHE_DRIVER=file
+    ```
+    
+    For multi-server or high-traffic deployments:
+    ```bash
+    SESSION_DRIVER=redis
+    CACHE_DRIVER=redis
+    REDIS_HOST=127.0.0.1
+    REDIS_PORT=6379
+    ```
+    
+    - [ ] Session driver appropriate for deployment type
+    - [ ] Cache driver configured
+    - [ ] Redis/Memcached configured if used
+  </Step>
+</Steps>
+
+## Default Credentials
+
+<Warning>
+  **CRITICAL: Change default user credentials before going live**
+</Warning>
+
+The database seeders create default users with well-known credentials:
+
+**Default Users:**
+- Email: `admin@bitacora.test` | Password: `12345678`
+- Email: `operador@bitacora.test` | Password: `12345678`
+
+<Steps>
+  <Step title="Change administrator password">
+    1. Log in as `admin@bitacora.test`
+    2. Navigate to user configuration
+    3. Change password to strong, unique password (12+ characters, mixed case, numbers, symbols)
+    4. Optionally change email to real administrator email
+  </Step>
+  
+  <Step title="Change or disable operator account">
+    1. Log in as `operador@bitacora.test`
+    2. Change password to strong, unique password
+    3. Or delete account if not needed
+  </Step>
+  
+  <Step title="Create production users">
+    1. Create real user accounts with appropriate roles
+    2. Use strong, unique passwords
+    3. Consider disabling or deleting test accounts
+  </Step>
+</Steps>
+
+**Checklist:**
+- [ ] Default administrator password changed
+- [ ] Default operator password changed or account disabled
+- [ ] Production user accounts created
+- [ ] Test accounts disabled or deleted
+
+## HTTPS Configuration
+
+<Steps>
+  <Step title="SSL certificate installation">
+    **Option 1: Let's Encrypt (Free)**
+    ```bash
+    # Install certbot
+    sudo apt install certbot python3-certbot-nginx
+    
+    # Obtain certificate
+    sudo certbot --nginx -d your-domain.com
+    ```
+    
+    **Option 2: Commercial Certificate**
+    - Purchase SSL certificate from CA
+    - Install certificate on web server
+    - Configure web server to use certificate
+  </Step>
+  
+  <Step title="Force HTTPS redirect">
+    **Nginx:**
+    ```nginx
+    server {
+        listen 80;
+        server_name your-domain.com;
+        return 301 https://$server_name$request_uri;
+    }
+    
+    server {
+        listen 443 ssl http2;
+        server_name your-domain.com;
+        
+        ssl_certificate /etc/letsencrypt/live/your-domain.com/fullchain.pem;
+        ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
+        
+        # ... rest of configuration
+    }
+    ```
+    
+    **Apache:**
+    ```apache
+    <VirtualHost *:80>
+        ServerName your-domain.com
+        Redirect permanent / https://your-domain.com/
+    </VirtualHost>
+    
+    <VirtualHost *:443>
+        ServerName your-domain.com
+        
+        SSLEngine on
+        SSLCertificateFile /etc/letsencrypt/live/your-domain.com/fullchain.pem
+        SSLCertificateKeyFile /etc/letsencrypt/live/your-domain.com/privkey.pem
+        
+        # ... rest of configuration
+    </VirtualHost>
+    ```
+  </Step>
+  
+  <Step title="Update APP_URL">
+    ```bash
+    APP_URL=https://your-domain.com
+    ```
+    
+    Then clear cache:
+    ```bash
+    php artisan config:cache
+    ```
+  </Step>
+</Steps>
+
+**Checklist:**
+- [ ] SSL certificate installed
+- [ ] HTTPS redirect configured
+- [ ] `APP_URL` uses HTTPS
+- [ ] Application accessible via HTTPS
+- [ ] No mixed content warnings
+
+## File Permissions
+
+<Steps>
+  <Step title="Set ownership">
+    ```bash
+    # Set owner to web server user (e.g., www-data, nginx)
+    sudo chown -R www-data:www-data /path/to/bitacora-operativa
+    ```
+  </Step>
+  
+  <Step title="Set directory permissions">
+    ```bash
+    # Directories: 755
+    sudo find /path/to/bitacora-operativa -type d -exec chmod 755 {} \;
+    
+    # Files: 644
+    sudo find /path/to/bitacora-operativa -type f -exec chmod 644 {} \;
+    ```
+  </Step>
+  
+  <Step title="Set writable directories">
+    ```bash
+    # Storage and cache directories need write permissions
+    sudo chmod -R 775 /path/to/bitacora-operativa/storage
+    sudo chmod -R 775 /path/to/bitacora-operativa/bootstrap/cache
+    ```
+  </Step>
+  
+  <Step title="Secure .env file">
+    ```bash
+    sudo chmod 600 /path/to/bitacora-operativa/.env
+    ```
+  </Step>
+</Steps>
+
+**Checklist:**
+- [ ] Application owned by web server user
+- [ ] Directories set to 755
+- [ ] Files set to 644
+- [ ] `storage/` and `bootstrap/cache/` writable (775)
+- [ ] `.env` secured (600)
+
+## Storage Link
+
+<Note>
+  The storage link allows public access to uploaded attachments.
+</Note>
+
+```bash
+php artisan storage:link
+```
+
+This creates a symbolic link from `public/storage` to `storage/app/public`.
+
+**Checklist:**
+- [ ] Storage link created
+- [ ] Attachments accessible via `/storage/adjuntos/`
+
+## Database Setup
+
+<Steps>
+  <Step title="Run migrations">
+    ```bash
+    php artisan migrate --force
+    ```
+  </Step>
+  
+  <Step title="Seed initial data">
+    ```bash
+    php artisan db:seed --force
+    ```
+  </Step>
+  
+  <Step title="Verify database">
+    ```bash
+    php artisan migrate:status
+    ```
+  </Step>
+</Steps>
+
+**Checklist:**
+- [ ] All migrations run successfully
+- [ ] Initial data seeded
+- [ ] Default users created
+- [ ] Default passwords changed
+
+## Optimization
+
+<Note>
+  See the [Optimization](/deployment/optimization) guide for detailed performance tuning.
+</Note>
+
+```bash
+# Clear all caches
+php artisan optimize:clear
+
+# Cache configuration
+php artisan config:cache
+
+# Cache routes
+php artisan route:cache
+
+# Cache views
+php artisan view:cache
+```
+
+**Checklist:**
+- [ ] Configuration cached
+- [ ] Routes cached
+- [ ] Views cached
+- [ ] Dependencies optimized
+
+## Security Hardening
+
+<Steps>
+  <Step title="Firewall configuration">
+    ```bash
+    # Allow HTTP/HTTPS
+    sudo ufw allow 80/tcp
+    sudo ufw allow 443/tcp
+    
+    # Allow SSH (if needed)
+    sudo ufw allow 22/tcp
+    
+    # Enable firewall
+    sudo ufw enable
+    ```
+  </Step>
+  
+  <Step title="Disable unnecessary services">
+    - Disable PHP functions: `exec`, `shell_exec`, `system` (if not needed)
+    - Disable directory listing in web server
+    - Remove default web server pages
+  </Step>
+  
+  <Step title="Enable security headers">
+    **Nginx:**
+    ```nginx
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "no-referrer-when-downgrade" always;
+    ```
+    
+    **Apache (.htaccess):**
+    ```apache
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set Referrer-Policy "no-referrer-when-downgrade"
+    ```
+  </Step>
+</Steps>
+
+## Final Verification
+
+<Steps>
+  <Step title="Test application access">
+    - [ ] Application loads at `https://your-domain.com`
+    - [ ] Login page accessible
+    - [ ] Can log in with updated credentials
+    - [ ] Dashboard loads correctly
+    - [ ] Static assets load (CSS, JS, images)
+  </Step>
+  
+  <Step title="Test functionality">
+    - [ ] Create test logbook entry
+    - [ ] Upload test attachment
+    - [ ] Verify attachment displays correctly
+    - [ ] Test timeline view
+    - [ ] Test search functionality
+  </Step>
+  
+  <Step title="Monitor logs">
+    ```bash
+    # Laravel logs
+    tail -f storage/logs/laravel.log
+    
+    # Web server logs
+    tail -f /var/log/nginx/error.log  # Nginx
+    tail -f /var/log/apache2/error.log  # Apache
+    ```
+  </Step>
+</Steps>
+
+## Post-Deployment
+
+<Steps>
+  <Step title="Set up monitoring">
+    - Configure server monitoring (CPU, RAM, disk usage)
+    - Set up application monitoring (uptime, response time)
+    - Configure log aggregation if needed
+  </Step>
+  
+  <Step title="Schedule maintenance tasks">
+    Add to crontab:
+    ```bash
+    # Clean up temporary attachments daily at 2 AM
+    0 2 * * * cd /path/to/bitacora-operativa && php artisan adjuntos:cleanup --hours=24
+    
+    # Clean up old import files weekly
+    0 3 * * 0 cd /path/to/bitacora-operativa && php artisan imports:cleanup --hours=168
+    ```
+  </Step>
+  
+  <Step title="Create backup strategy">
+    - Database backups (daily)
+    - File backups (weekly)
+    - Test restore procedure
+  </Step>
+</Steps>
+
+## Complete Checklist Summary
+
+### Server & Environment
+- [ ] All required software installed
+- [ ] Web server configured
+- [ ] SSL certificate installed and HTTPS enabled
+- [ ] `APP_ENV=production`
+- [ ] `APP_DEBUG=false`
+- [ ] `APP_URL` uses HTTPS
+
+### Security
+- [ ] Rate limiting enabled
+- [ ] Default passwords changed
+- [ ] File permissions set correctly
+- [ ] `.env` file secured (600)
+- [ ] Security headers configured
+- [ ] Firewall configured
+
+### Database
+- [ ] Database created with proper user
+- [ ] Migrations run successfully
+- [ ] Initial data seeded
+- [ ] Default users secured
+
+### Application
+- [ ] Dependencies installed (`composer install --no-dev --optimize-autoloader`)
+- [ ] Frontend built (`npm run build`)
+- [ ] Storage link created
+- [ ] Caches optimized
+- [ ] Application accessible and functional
+
+### Maintenance
+- [ ] Scheduled cleanup tasks configured
+- [ ] Backup strategy in place
+- [ ] Monitoring configured
+- [ ] Log rotation configured
+
+## Next Steps
+
+<Card title="Optimization" icon="gauge" href="/deployment/optimization">
+  Optimize application performance for production
+</Card>

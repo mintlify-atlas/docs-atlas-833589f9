@@ -1,80 +1,393 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart Guide
+description: Get Bitácora Operativa running in 5 minutes and create your first operational entry
+icon: rocket
 ---
 
-## Get started in three steps
+## Prerequisites
 
-Get your documentation site running locally and make your first customization.
+Before you begin, ensure you have the following installed:
 
-### Step 1: Set up your local environment
+- **PHP 8.1+** with required extensions (including GD for image processing)
+- **MySQL 8.0+**
+- **Composer** (PHP dependency manager)
+- **Node.js 20+** and npm
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
+<Info>
+  For detailed system requirements and all required PHP extensions, see the [Installation](/installation) guide.
+</Info>
+
+## 5-Minute Setup
+
+Follow these steps to get Bitácora Operativa running on your local machine:
+
+<Steps>
+  <Step title="Clone and Navigate">
+    Clone the repository and navigate to the project directory:
     
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
+    ```bash
+    git clone https://github.com/alejandronewer/bitacora.git
+    cd bitacora
+    ```
+  </Step>
+
+  <Step title="Configure Environment">
+    Copy the example environment file and configure your database connection:
     
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
+    ```bash
+    cp .env.example .env
+    ```
     
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    Edit `.env` and set your database credentials:
+    
+    ```bash .env
+    DB_CONNECTION=mysql
+    DB_HOST=127.0.0.1
+    DB_PORT=3306
+    DB_DATABASE=bitacora
+    DB_USERNAME=your_username
+    DB_PASSWORD=your_password
+    ```
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Install PHP Dependencies">
+    Install Laravel and all PHP dependencies:
+    
+    ```bash
+    composer install
+    ```
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Generate Application Key">
+    Generate the Laravel application encryption key:
+    
+    ```bash
+    php artisan key:generate
+    ```
+  </Step>
 
-### Step 3: Go live
+  <Step title="Create Database Schema">
+    Run migrations and seed initial data:
+    
+    ```bash
+    php artisan migrate --seed
+    ```
+    
+    This creates all 12 database tables and loads:
+    - System configuration
+    - Default operational catalogs
+    - PM matrix classes
+    - External system templates
+    - Network inventory structure
+    - **Two default users** (see below)
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Link Storage Directory">
+    Create the symbolic link for file storage:
+    
+    ```bash
+    php artisan storage:link
+    ```
+  </Step>
 
-## Next steps
+  <Step title="Install Frontend Dependencies">
+    Install Vue.js and frontend dependencies:
+    
+    ```bash
+    npm install
+    ```
+  </Step>
 
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+  <Step title="Start Development Servers">
+    Open two terminal windows and start both servers:
+    
+    **Terminal 1 - Laravel Backend:**
+    ```bash
+    php artisan serve --host=0.0.0.0 --port=8000
+    ```
+    
+    **Terminal 2 - Vite Frontend:**
+    ```bash
+    npm run dev -- --host 127.0.0.1 --port 5173
+    ```
+  </Step>
+</Steps>
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  The application will be available at `http://localhost:5173` (Vite dev server proxies API requests to Laravel on port 8000)
 </Note>
+
+## Default User Accounts
+
+The database seeder creates two users for immediate testing:
+
+<CardGroup cols={2}>
+  <Card title="Administrator Account" icon="user-shield">
+    **Email:** `admin@bitacora.test`  
+    **Password:** `12345678`  
+    **Role:** Administrador
+    
+    Full access to all features including system configuration, catalog management, and user administration.
+  </Card>
+  
+  <Card title="Operator Account" icon="user">
+    **Email:** `operador@bitacora.test`  
+    **Password:** `12345678`  
+    **Role:** Operador
+    
+    Can create, edit, publish, and manage operational log entries.
+  </Card>
+</CardGroup>
+
+<Warning>
+  **Security:** Change these default passwords immediately after first login. Use the user configuration panel to update credentials.
+</Warning>
+
+## First Login
+
+<Steps>
+  <Step title="Access the Application">
+    Open your browser and navigate to `http://localhost:5173`
+  </Step>
+
+  <Step title="Navigate to Login">
+    Click the **Login** button in the navigation bar or go directly to `http://localhost:5173/login`
+  </Step>
+
+  <Step title="Enter Credentials">
+    Use either the administrator or operator credentials:
+    - Email: `admin@bitacora.test`
+    - Password: `12345678`
+  </Step>
+
+  <Step title="Access Dashboard">
+    After successful login, you'll be redirected to the dashboard at `/dashboard`
+    
+    The dashboard shows:
+    - Total entries count
+    - Published vs draft entries
+    - Recent entries timeline
+    - Quick action buttons
+  </Step>
+</Steps>
+
+## Create Your First Entry
+
+Let's create your first operational log entry:
+
+<Steps>
+  <Step title="Navigate to New Entry">
+    From the dashboard, click **Nueva Entrada** (New Entry) or navigate to `/entradas/nueva`
+  </Step>
+
+  <Step title="Enter Basic Information">
+    Fill in the entry details:
+    
+    - **Start Date/Time:** When the event started
+    - **End Date/Time:** When the event ended (or expected to end)
+    - **Title:** Brief summary of the operational event
+    - **Content:** Detailed description using the rich text editor
+    
+    <Info>
+      The rich text editor (TipTap) supports formatting, lists, links, and inline images.
+    </Info>
+  </Step>
+
+  <Step title="Classify the Entry">
+    Select classification criteria:
+    
+    - **Criterio (Criteria):** Thematic classification (e.g., Mantenimiento, Incidente, Cambio)
+    - **Impacto (Impact):** Severity level (e.g., Alto, Medio, Bajo, Sin impacto)
+    
+    These catalogs are pre-populated by the seeder.
+  </Step>
+
+  <Step title="Add PM Classification (Optional)">
+    For maintenance-related entries:
+    
+    - **PM Order Class:** Work order type (e.g., Preventivo, Correctivo)
+    - **PM Activity Class:** Activity type (e.g., Inspección, Reparación)
+    
+    The system validates that the combination is allowed per the PM matrix.
+  </Step>
+
+  <Step title="Link Network Elements (Optional)">
+    Associate network inventory elements:
+    
+    1. Select a network from the dropdown
+    2. Search for elements by name or ID
+    3. Select one or more elements to associate with this entry
+    
+    <Note>
+      Network inventory is populated through CSV imports. The seed data includes example networks.
+    </Note>
+  </Step>
+
+  <Step title="Link Equipment/Locations (Optional)">
+    Associate technical locations or equipment:
+    
+    - Choose between **SAP-like Location Code** (8-level hierarchy) or **Manual Entry**
+    - If using SAP code, cascading dropdowns help navigate the location hierarchy
+    - For manual entry, type free-form location text
+  </Step>
+
+  <Step title="Add External References (Optional)">
+    Link to external systems (Jira, ServiceNow, SAP PM, etc.):
+    
+    1. Select the external system type
+    2. Enter the ticket/folio ID (validated against the system's regex pattern)
+    3. Click **Add Reference**
+    
+    You can add multiple references to different systems.
+  </Step>
+
+  <Step title="Upload Attachments (Optional)">
+    Add supporting files:
+    
+    - **Images:** Drag and drop or click to upload (auto-converted to PNG, max 1920x1080)
+    - **Files:** PDF, Office documents, etc.
+    
+    <Warning>
+      Images embedded in the rich text content are handled separately and auto-associated.
+    </Warning>
+  </Step>
+
+  <Step title="Save as Draft or Publish">
+    Choose how to save:
+    
+    - **Guardar Borrador (Save Draft):** Save without publishing (visible only to authenticated users)
+    - **Guardar y Publicar (Save & Publish):** Make immediately visible on public timeline
+    
+    Click the appropriate button to create your entry.
+  </Step>
+</Steps>
+
+## Viewing Entries
+
+After creating an entry, you can view it in several ways:
+
+<CardGroup cols={2}>
+  <Card title="Public Timeline" icon="timeline" href="/features/operational-log">
+    `/timeline` - Public chronological view of all published entries (no authentication required if `bitacora_publica` is enabled)
+  </Card>
+  
+  <Card title="Entry Detail" icon="file-lines">
+    `/entradas/{id}` - Full detail view with all associated data, attachments, and references
+  </Card>
+  
+  <Card title="Management View" icon="list-check">
+    `/entradas/gestion` - Authenticated view showing all entries (published and drafts) with filters and bulk actions
+  </Card>
+  
+  <Card title="Dashboard" icon="gauge">
+    `/dashboard` - Overview with stats and recent entries
+  </Card>
+</CardGroup>
+
+## Editing Entries
+
+To edit an existing entry:
+
+1. Navigate to the entry detail page (`/entradas/{id}`)
+2. Click the **Editar** (Edit) button (visible only to entry owner or administrators)
+3. Make your changes
+4. Save as draft or publish
+5. If already published, you can also **Despublicar** (Unpublish) to remove from public timeline
+
+<Note>
+  Only the entry creator and administrators can edit entries. Operators can only edit their own entries.
+</Note>
+
+## Next Steps
+
+Now that you have Bitácora Operativa running and your first entry created, explore these topics:
+
+<CardGroup cols={2}>
+  <Card title="Admin Features" icon="user-shield" href="/features/user-management">
+    Configure users, roles, catalogs, and system settings
+  </Card>
+  
+  <Card title="Production Configuration" icon="server" href="/deployment/production-checklist">
+    Deploy to production with security best practices
+  </Card>
+  
+  <Card title="Import Network Data" icon="upload" href="/guides/inventory-import">
+    Set up CSV import rules for NMS/EMS inventory
+  </Card>
+  
+  <Card title="System Settings" icon="gear" href="/admin/system-configuration">
+    Configure rate limits, file upload constraints, and more
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Port 8000 or 5173 already in use">
+    Change the ports in the start commands:
+    
+    ```bash
+    php artisan serve --host=0.0.0.0 --port=8001
+    npm run dev -- --host 127.0.0.1 --port=5174
+    ```
+    
+    If you change port 8000, also update `VITE_API_URL` in `.env`:
+    ```bash
+    VITE_API_URL=http://localhost:8001
+    ```
+  </Accordion>
+
+  <Accordion title="Database connection error">
+    Verify:
+    1. MySQL is running: `sudo systemctl status mysql`
+    2. Database exists: `mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS bitacora;"`
+    3. User has permissions: `GRANT ALL PRIVILEGES ON bitacora.* TO 'your_user'@'localhost';`
+    4. `.env` credentials are correct
+  </Accordion>
+
+  <Accordion title="'Class not found' errors after composer install">
+    Clear and rebuild the autoloader:
+    
+    ```bash
+    composer dump-autoload
+    php artisan optimize:clear
+    ```
+  </Accordion>
+
+  <Accordion title="CSRF token mismatch on login">
+    This usually happens if the frontend and backend are on different domains/ports. Ensure:
+    
+    1. `SESSION_DOMAIN` in `.env` is set correctly (or left blank for localhost)
+    2. `SANCTUM_STATEFUL_DOMAINS` includes your frontend URL
+    3. Clear browser cookies and try again
+  </Accordion>
+
+  <Accordion title="Storage link error (symbolic link already exists)">
+    Remove the existing link and recreate:
+    
+    ```bash
+    rm public/storage
+    php artisan storage:link
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Getting Help
+
+<CardGroup cols={2}>
+  <Card title="Full Documentation" icon="book" href="/introduction">
+    Comprehensive guide to all features and architecture
+  </Card>
+  
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Complete API endpoint documentation
+  </Card>
+  
+  <Card title="GitHub Issues" icon="github" href="https://github.com/alejandronewer/bitacora/issues">
+    Report bugs or request features
+  </Card>
+  
+  <Card title="Installation Guide" icon="download" href="/installation">
+    Detailed installation and configuration instructions
+  </Card>
+</CardGroup>

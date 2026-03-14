@@ -1,0 +1,624 @@
+---
+title: 'Configuration'
+description: 'System configuration, user preferences, and operational settings'
+icon: 'gear'
+---
+
+Bitácora Operativa uses a dual-level configuration system: **system-wide settings** (admin only) and **user preferences** (per-user overrides). This guide covers both configuration models.
+
+## Configuration Models
+
+### System Configuration
+
+Global settings that affect all users:
+
+```php
+// ConfiguracionSistema.php:8-17
+class ConfiguracionSistema extends Model
+{
+    protected $table = 'configuracion_sistema';
+    
+    protected $fillable = [
+        'clave',        // Configuration key (e.g., 'app_nombre')
+        'valor',        // Configuration value (stored as string)
+        'tipo',         // Data type: 'string', 'int', 'bool', 'json'
+        'descripcion',  // Human-readable description
+    ];
+}
+```
+
+**Common system settings**:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `app_nombre` | string | Bitácora Operativa | Application name |
+| `app_siglas` | string | BO | Application acronym |
+| `timezone` | string | America/Mexico_City | Default timezone |
+| `bitacora_publica` | bool | true | Public timeline access |
+| `max_adjuntos_por_entrada` | int | 15 | Max attachments per entry |
+| `imagenes.max_mb` | int | 2 | Max image size (MB) |
+| `imagenes.max_ancho` | int | 1920 | Max image width (px) |
+| `imagenes.max_alto` | int | 1080 | Max image height (px) |
+| `imagenes.calidad_png` | int | 90 | PNG quality (0-100) |
+| `archivos.max_mb` | int | 5 | Max file size (MB) |
+| `archivos.pdf` | bool | true | Allow PDF uploads |
+| `archivos.doc` | bool | true | Allow DOC uploads |
+| `archivos.docx` | bool | true | Allow DOCX uploads |
+| `archivos.xls` | bool | true | Allow XLS uploads |
+| `archivos.xlsx` | bool | true | Allow XLSX uploads |
+| `tema.modo` | string | dark | Default theme (dark/light) |
+| `paginacion.default_per_page` | int | 20 | Default page size |
+
+### User Configuration
+
+Per-user preferences that override system defaults:
+
+```php
+// ConfiguracionUsuario.php:7-23
+class ConfiguracionUsuario extends Model
+{
+    protected $table = 'configuracion_usuario';
+    
+    protected $fillable = [
+        'usuario_id',   // User ID
+        'clave',        // Configuration key
+        'valor',        // Configuration value
+        'tipo',         // Data type
+        'descripcion',  // Description
+    ];
+    
+    public function usuario() {
+        return $this->belongsTo(User::class, 'usuario_id');
+    }
+}
+```
+
+**User preferences**:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `tema.modo` | string | global | Theme override (global/dark/light) |
+| `ui.densidad` | string | normal | UI density (compacta/normal/grande) |
+| `ui.sidebar_icon` | string | account_circle | Sidebar profile icon |
+| `dashboard.widgets_order` | string | CSV | Dashboard widget order |
+
+## Managing System Configuration
+
+Administrators manage system configuration from **Administración** → **Configuración**.
+
+### Reading Configuration
+
+```php
+// ConfiguracionSistemaController.php:12-36
+public function index()
+{
+    $query = ConfiguracionSistema::orderBy('clave');
+    $user = auth()->user();
+    
+    // Non-admin users can only read certain keys
+    if (!$user || !$user->hasRole('administrador')) {
+        $publicKeys = [
+            'app_nombre',
+            'app_siglas',
+            'timezone',
+            'bitacora_publica',
+            'max_adjuntos_por_entrada',
+            'paginacion.default_per_page',
+        ];
+        $publicPrefixes = ['tema.', 'enlaces.', 'imagenes.', 'paginacion.', 'archivos.'];
+        
+        $query->where(function ($builder) use ($publicKeys, $publicPrefixes) {
+            $builder->whereIn('clave', $publicKeys);
+            foreach ($publicPrefixes as $prefix) {
+                $builder->orWhere('clave', 'like', $prefix.'%');
+            }
+        });
+    }
+    
+    return ConfiguracionSistemaResource::collection($query->get());
+}
+```
+
+### Updating Configuration
+
+```php
+// ConfiguracionSistemaController.php:39-44
+public function update(UpdateConfiguracionSistemaRequest $request, ConfiguracionSistema $configuracion)
+{
+    $configuracion->fill($request->validated())->save();
+    return new ConfiguracionSistemaResource($configuracion->refresh());
+}
+```
+
+**Frontend update flow** (ConfiguracionView.vue:910-966):
+
+```javascript
+const saveItem = async (item) => {
+  const next = new Set(savingIds.value);
+  next.add(item.id);
+  savingIds.value = next;
+  errorById.value[item.id] = '';
+  
+  try {
+    const response = await window.axios.patch(
+      `/api/v1/admin/configuracion/sistema/${item.id}`,
+      { valor: item.valor }
+    );
+    
+    const updated = response.data?.data ?? response.data;
+    item.valor = updated.valor;
+    
+    // Update original value
+    const nextOriginal = new Map(originalValues.value);
+    nextOriginal.set(item.id, updated.valor);
+    originalValues.value = nextOriginal;
+    
+    // Mark as saved
+    const nextSaved = new Set(savedIds.value);
+    nextSaved.add(item.id);
+    savedIds.value = nextSaved;
+    
+    // Auto-clear saved indicator after 3 seconds
+    setTimeout(() => {
+      const next = new Set(savedIds.value);
+      next.delete(item.id);
+      savedIds.value = next;
+    }, 3000);
+    
+    // Apply theme change immediately
+    if (item.clave === 'tema.modo') {
+      applyThemeValue(updated.valor);
+    }
+  } catch (error) {
+    errorById.value[item.id] = error.response?.data?.message || 'Error al guardar.';
+  } finally {
+    const next = new Set(savingIds.value);
+    next.delete(item.id);
+    savingIds.value = next;
+  }
+};
+```
+
+### Boolean Toggle UI
+
+```javascript
+// ConfiguracionView.vue:97-106
+<template v-if="item.tipo === 'bool'">
+  <button
+    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg font-semibold text-xs transition-colors"
+    :class="isTruthy(item.valor) ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'"
+    type="button"
+    @click="toggleBool(item)"
+  >
+    <span class="material-symbols-outlined text-base">
+      {{ isTruthy(item.valor) ? 'toggle_on' : 'toggle_off' }}
+    </span>
+    {{ isTruthy(item.valor) ? 'Activo' : 'Inactivo' }}
+  </button>
+</template>
+
+<script>
+const isTruthy = (value) => value === true || value === 1 || value === '1' || value === 'true';
+
+const toggleBool = (item) => {
+  item.valor = isTruthy(item.valor) ? '0' : '1';
+  handleChange(item);
+};
+</script>
+```
+
+## Managing User Preferences
+
+Users manage their preferences from **Configuración** → **Configuración de Usuario**.
+
+### Theme Override
+
+```javascript
+// ConfiguracionView.vue:476-505
+<div>
+  <h4>Tema personal</h4>
+  <p>Sobrescribe el tema definido por el sistema.</p>
+  
+  <select v-model="userThemeItem.valor" @change="handleUserChange(userThemeItem)">
+    <option value="global">Global (usar sistema)</option>
+    <option value="dark">Oscuro</option>
+    <option value="light">Claro</option>
+  </select>
+  
+  <button @click="saveUserItem(userThemeItem)">Guardar</button>
+  
+  <p>Tema del sistema: {{ systemThemeLabel }}</p>
+</div>
+
+<script>
+const userThemeItem = computed(() => userConfigByKey.value['tema.modo']);
+
+const systemThemeLabel = computed(() => {
+  const modo = configuracionSistema.value.find(item => item.clave === 'tema.modo')?.valor;
+  return modo === 'light' ? 'Claro' : 'Oscuro';
+});
+
+const handleUserChange = (item) => {
+  if (item.clave === 'tema.modo') {
+    // Apply theme immediately (will save on button click)
+    const effective = item.valor === 'global' 
+      ? resolveSystemTheme() 
+      : item.valor;
+    applyThemeValue(effective);
+  }
+};
+</script>
+```
+
+### UI Density
+
+```javascript
+// ConfiguracionView.vue:507-537
+<div>
+  <h4>Densidad de la interfaz</h4>
+  <p>Ajusta el tamaño general de la UI.</p>
+  
+  <select v-model="userDensityItem.valor" @change="handleUserChange(userDensityItem)">
+    <option value="compacta">Compacta</option>
+    <option value="normal">Normal</option>
+    <option value="grande">Grande</option>
+  </select>
+  
+  <button @click="saveUserItem(userDensityItem)">Guardar</button>
+</div>
+
+<script>
+const handleUserChange = (item) => {
+  if (item.clave === 'ui.densidad') {
+    applyDensityValue(item.valor);
+  }
+};
+
+// theme.js
+export function applyDensityValue(densidad) {
+  const html = document.documentElement;
+  html.classList.remove('densidad-compacta', 'densidad-normal', 'densidad-grande');
+  html.classList.add(`densidad-${densidad}`);
+}
+</script>
+```
+
+### Sidebar Icon Picker
+
+```javascript
+// ConfiguracionView.vue:541-579
+<div>
+  <h4>Ícono de perfil</h4>
+  <p>Selecciona el ícono que se mostrará en el menú lateral.</p>
+  
+  <div class="grid grid-cols-10 gap-2">
+    <button
+      v-for="icon in avatarIcons"
+      :key="icon"
+      type="button"
+      :class="icon === userSidebarIconItem?.valor ? 'bg-primary/10 border-primary' : 'bg-slate-50'"
+      @click="selectUserIcon(icon)"
+    >
+      <span class="material-symbols-outlined">{{ icon }}</span>
+    </button>
+  </div>
+  
+  <p>Icono actual: {{ userSidebarIconItem?.valor || 'account_circle' }}</p>
+</div>
+
+<script>
+const avatarIcons = [
+  'account_circle', 'person', 'person_outline', 'badge',
+  'assignment_ind', 'engineering', 'support_agent',
+  'admin_panel_settings', 'verified_user', 'supervisor_account',
+  'manage_accounts', 'contact_page', 'work', 'business_center',
+  'face', 'emoji_people', 'person_pin', 'fingerprint',
+  'vpn_key', 'security',
+];
+
+const selectUserIcon = (icon) => {
+  userSidebarIconItem.value.valor = icon;
+  handleUserChange(userSidebarIconItem.value);
+  // Dispatch event for sidebar to update
+  window.dispatchEvent(new CustomEvent('bitacora:user-pref', {
+    detail: { clave: 'ui.sidebar_icon', valor: icon }
+  }));
+};
+</script>
+```
+
+### Dashboard Widget Order
+
+```javascript
+// ConfiguracionView.vue:581-634
+<div>
+  <h4>Orden de widgets</h4>
+  <p>Reordena los bloques principales del dashboard.</p>
+  
+  <ul>
+    <li v-for="(item, index) in widgetOrderResolved" :key="item.id">
+      <p>{{ item.label }}</p>
+      <button :disabled="index === 0" @click="moveWidget(item.id, -1)">
+        <span class="material-symbols-outlined">arrow_upward</span>
+      </button>
+      <button :disabled="index === widgetOrderResolved.length - 1" @click="moveWidget(item.id, 1)">
+        <span class="material-symbols-outlined">arrow_downward</span>
+      </button>
+    </li>
+  </ul>
+</div>
+
+<script>
+const widgetOptions = [
+  { id: 'resumen', label: 'Resumen general' },
+  { id: 'mensuales', label: 'Widgets mensuales' },
+  { id: 'operativo_inventario', label: 'Operativo vs Inventario' },
+  { id: 'pm', label: 'PM-like por cuatrimestre' },
+  { id: 'criterio', label: 'Criterio temático' },
+  { id: 'usuarios', label: 'Usuarios activos' },
+];
+
+const defaultWidgetOrder = widgetOptions.map((item) => item.id);
+
+const normalizeWidgetOrder = (value) => {
+  const parsed = String(value ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  const unique = [];
+  
+  // Add valid IDs from saved order
+  parsed.forEach((item) => {
+    if (defaultWidgetOrder.includes(item) && !unique.includes(item)) {
+      unique.push(item);
+    }
+  });
+  
+  // Add missing IDs in default order
+  defaultWidgetOrder.forEach((item) => {
+    if (!unique.includes(item)) {
+      unique.push(item);
+    }
+  });
+  
+  return unique;
+};
+
+const widgetOrderResolved = computed(() => {
+  const order = normalizeWidgetOrder(userWidgetOrderItem.value?.valor);
+  return order.map((id) => widgetOptions.find((item) => item.id === id)).filter(Boolean);
+});
+
+const moveWidget = (id, direction) => {
+  const order = normalizeWidgetOrder(userWidgetOrderItem.value.valor);
+  const index = order.indexOf(id);
+  const target = index + direction;
+  
+  if (index === -1 || target < 0 || target >= order.length) return;
+  
+  const next = [...order];
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved);
+  
+  userWidgetOrderItem.value.valor = next.join(',');
+  handleUserChange(userWidgetOrderItem.value);
+};
+</script>
+```
+
+## Maintenance Tasks
+
+Administrators can trigger maintenance operations from the Configuration page.
+
+### Cleanup Temporary Attachments
+
+```javascript
+// ConfiguracionView.vue:365-414
+const cleanupForm = reactive({ hours: 24 });
+const cleanupLoading = ref(false);
+const cleanupStatusMessage = ref('');
+
+const runAdjuntosCleanup = async (dryRun = false) => {
+  cleanupLoading.value = true;
+  cleanupStatusMessage.value = '';
+  
+  try {
+    const response = await window.axios.post(
+      '/api/v1/admin/mantenimiento/cleanup-adjuntos',
+      {
+        hours: cleanupForm.hours,
+        dry_run: dryRun,
+      }
+    );
+    
+    const data = response.data;
+    if (dryRun) {
+      cleanupStatusMessage.value = `Se eliminarían ${data.total || 0} candidato(s).`;
+    } else {
+      cleanupStatusMessage.value = `Eliminados ${data.deleted || 0} adjuntos temporales.`;
+    }
+  } catch (error) {
+    cleanupStatusMessage.value = 'Error al ejecutar limpieza.';
+  } finally {
+    cleanupLoading.value = false;
+  }
+};
+```
+
+**UI Controls**:
+- **Antigüedad mínima**: Number input for hours threshold (default 24)
+- **Simular limpieza**: Dry-run mode (shows count without deleting)
+- **Ejecutar limpieza**: Actually delete temporary attachments
+
+### Cleanup Import Files
+
+```javascript
+// ConfiguracionView.vue:416-465
+const importCleanupForm = reactive({ hours: 24 });
+const importCleanupLoading = ref(false);
+const importCleanupStatusMessage = ref('');
+
+const runImportFilesCleanup = async (dryRun = false) => {
+  importCleanupLoading.value = true;
+  importCleanupStatusMessage.value = '';
+  
+  try {
+    const response = await window.axios.post(
+      '/api/v1/admin/mantenimiento/cleanup-imports',
+      {
+        hours: importCleanupForm.hours,
+        dry_run: dryRun,
+      }
+    );
+    
+    const data = response.data;
+    if (dryRun) {
+      importCleanupStatusMessage.value = `Se eliminarían ${data.total || 0} archivo(s).`;
+    } else {
+      importCleanupStatusMessage.value = `Eliminados ${data.deleted || 0} archivos de importación.`;
+    }
+  } catch (error) {
+    importCleanupStatusMessage.value = 'Error al ejecutar limpieza.';
+  } finally {
+    importCleanupLoading.value = false;
+  }
+};
+```
+
+**Cleans**:
+- CSV import files in `storage/app/imports/`
+- SAP-like import files
+- Preserves import records in database
+
+## Password Change
+
+Users can change their password from the Configuration page:
+
+```javascript
+// ConfiguracionView.vue:636-696
+const passwordForm = reactive({
+  current_password: '',
+  password: '',
+  password_confirmation: '',
+});
+
+const updatePassword = async () => {
+  passwordSaving.value = true;
+  passwordStatusMessage.value = '';
+  passwordErrors.current_password = '';
+  passwordErrors.password = '';
+  passwordErrors.password_confirmation = '';
+  
+  try {
+    const response = await window.axios.post(
+      '/api/v1/usuario/cambiar-password',
+      passwordForm
+    );
+    
+    passwordStatusMessage.value = 'Contraseña actualizada correctamente.';
+    passwordStatusType.value = 'success';
+    
+    // Clear form
+    passwordForm.current_password = '';
+    passwordForm.password = '';
+    passwordForm.password_confirmation = '';
+  } catch (error) {
+    const errors = error.response?.data?.errors || {};
+    passwordErrors.current_password = errors.current_password?.[0] || '';
+    passwordErrors.password = errors.password?.[0] || '';
+    passwordErrors.password_confirmation = errors.password_confirmation?.[0] || '';
+    
+    if (!Object.values(passwordErrors).some(Boolean)) {
+      passwordStatusMessage.value = error.response?.data?.message || 'Error al actualizar contraseña.';
+      passwordStatusType.value = 'error';
+    }
+  } finally {
+    passwordSaving.value = false;
+  }
+};
+```
+
+**Validation**:
+- Current password required
+- New password min 8 characters
+- Confirmation must match
+
+## Database Schema
+
+```sql
+-- System configuration
+CREATE TABLE configuracion_sistema (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  clave VARCHAR(255) UNIQUE NOT NULL,
+  valor TEXT,
+  tipo VARCHAR(50),  -- 'string', 'int', 'bool', 'json'
+  descripcion TEXT,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  INDEX idx_clave (clave)
+);
+
+-- User preferences
+CREATE TABLE configuracion_usuario (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  usuario_id BIGINT NOT NULL,
+  clave VARCHAR(255) NOT NULL,
+  valor TEXT,
+  tipo VARCHAR(50),
+  descripcion TEXT,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE,
+  UNIQUE KEY unique_user_key (usuario_id, clave),
+  INDEX idx_usuario (usuario_id)
+);
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Theme Management">
+    - Set system theme to match organization branding
+    - Allow users to override for accessibility (high contrast, etc.)
+    - Default `global` inherits system theme
+    - Test both dark and light modes for readability
+  </Accordion>
+
+  <Accordion title="Attachment Limits">
+    - Set `imagenes.max_mb` based on available storage and bandwidth
+    - Reduce max dimensions for mobile-heavy deployments
+    - Disable unnecessary file types in `archivos.*` settings
+    - Monitor `max_adjuntos_por_entrada` impact on page load times
+  </Accordion>
+
+  <Accordion title="Public Access">
+    - Set `bitacora_publica = false` for internal systems
+    - Use publish workflow to control external visibility
+    - Remind users that published = potentially public
+    - Consider adding warning banner on public timeline
+  </Accordion>
+
+  <Accordion title="Maintenance Scheduling">
+    - Run cleanup tasks during low-traffic hours
+    - Use dry-run before actual cleanup
+    - Set reasonable thresholds (24h+ for attachments, 72h+ for imports)
+    - Monitor disk usage trends to adjust schedules
+  </Accordion>
+
+  <Accordion title="User Preferences">
+    - Provide sensible defaults (normal density, global theme)
+    - Allow users to reset to defaults (delete user config row)
+    - Respect user preferences in all views (not just dashboard)
+    - Persist preferences across sessions (cookies + database)
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Managing Attachments" icon="paperclip" href="/guides/managing-attachments">
+    Configure attachment settings and cleanup
+  </Card>
+  <Card title="Roles & Permissions" icon="shield" href="/guides/roles-permissions">
+    Control who can modify system configuration
+  </Card>
+</CardGroup>

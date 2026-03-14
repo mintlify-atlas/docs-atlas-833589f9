@@ -1,0 +1,325 @@
+---
+title: Data Cleanup
+description: Remove orphaned data and unused references from the database
+icon: broom
+---
+
+## Overview
+
+The Data Cleanup module provides administrative endpoints to purge unused and orphaned records from inventory, equipment, and technical location tables. This helps maintain database hygiene and reduce storage bloat.
+
+<Warning>
+  Data cleanup operations are **irreversible**. Always verify the scope and candidate count before executing.
+</Warning>
+
+## DepuracionDatosAdminController
+
+The cleanup controller provides a single endpoint with multiple scopes:
+
+```php app/Http/Controllers/Api/Admin/DepuracionDatosAdminController.php
+class DepuracionDatosAdminController extends Controller
+{
+    public function purgarNoUsados(Request $request)
+    {
+        $request->validate([
+            'confirmaciones' => ['required', 'integer', 'in:3'],
+            'alcance' => ['required', 'string', 'in:inventario,ubicaciones_equipos'],
+        ]);
+
+        $alcance = (string) $request->input('alcance');
+
+        $resultado = DB::transaction(function () use ($alcance) {
+            // Cleanup logic...
+        });
+
+        return response()->json([
+            'message' => $message,
+            'data' => $resultado,
+        ]);
+    }
+}
+```
+
+## API Endpoint
+
+### Purge Unused Records
+
+```bash
+POST /api/v1/admin/depuracion/purgar-no-usados
+Content-Type: application/json
+
+{
+  "confirmaciones": 3,
+  "alcance": "inventario"
+}
+```
+
+<ParamField path="confirmaciones" type="integer" required>
+  **Must be exactly `3`** - Safety confirmation to prevent accidental deletion
+</ParamField>
+
+<ParamField path="alcance" type="string" required>
+  Cleanup scope:
+  - `inventario` - Clean NMS/EMS inventory elements
+  - `ubicaciones_equipos` - Clean technical locations and equipment
+</ParamField>
+
+## Cleanup Scopes
+
+### Inventory Cleanup (`inventario`)
+
+Removes **network inventory elements** (`InvElementoRed`) that are not referenced by any logbook entries.
+
+```php
+if ($alcance === 'inventario') {
+    $inventarioQuery = InvElementoRed::query()
+        ->whereDoesntHave('entradas');
+    $inventarioCandidatos = (clone $inventarioQuery)->count();
+    $inventarioEliminados = $inventarioCandidatos > 0
+        ? $inventarioQuery->delete()
+        : 0;
+}
+```
+
+**What gets deleted:**
+- NMS/EMS network elements (`inv_elementos_red`) with no logbook entry associations
+- Orphaned records from network imports that were never used
+
+<Info>
+  Inventory elements actively referenced in `entradas_bitacora` are **never** deleted.
+</Info>
+
+**Response Example:**
+
+```json
+{
+  "message": "Depuración de Inventario NMS/EMS completada. Solo se eliminaron elementos no usados en bitácora.",
+  "data": {
+    "alcance": "inventario",
+    "inventario_elementos_candidatos": 127,
+    "inventario_elementos_eliminados": 127,
+    "equipos_candidatos": 0,
+    "equipos_eliminados": 0,
+    "ubicaciones_candidatas": 0,
+    "ubicaciones_eliminadas": 0,
+    "total_eliminados": 127
+  }
+}
+```
+
+### Equipment and Locations Cleanup (`ubicaciones_equipos`)
+
+Removes unused **equipment** (`DmEquipo`) and **technical locations** (`DmUbicacionTecnica`) in two stages:
+
+#### Stage 1: Equipment Cleanup
+
+```php
+$equiposQuery = DmEquipo::query()
+    ->whereDoesntHave('entradasDirectas')
+    ->whereDoesntHave('entradasPivot');
+$equiposCandidatos = (clone $equiposQuery)->count();
+$equiposEliminados = $equiposCandidatos > 0
+    ? $equiposQuery->delete()
+    : 0;
+```
+
+**Deletion Criteria:**
+- No direct logbook entry references (`entradasDirectas`)
+- No pivot table references (`entradasPivot`)
+
+#### Stage 2: Technical Locations Cleanup
+
+```php
+// Executed AFTER equipment cleanup to avoid orphaned locations
+$ubicacionesQuery = DmUbicacionTecnica::query()
+    ->whereDoesntHave('entradasDirectas')
+    ->whereDoesntHave('entradasPivot')
+    ->whereDoesntHave('equipos');
+$ubicacionesCandidatas = (clone $ubicacionesQuery)->count();
+$ubicacionesEliminadas = $ubicacionesCandidatas > 0
+    ? $ubicacionesQuery->delete()
+    : 0;
+```
+
+**Deletion Criteria:**
+- No direct logbook entry references
+- No pivot table references
+- No associated equipment (`equipos`)
+
+<Note>
+  Locations are cleaned **after** equipment to ensure no orphaned location records remain after equipment deletion.
+</Note>
+
+**Response Example:**
+
+```json
+{
+  "message": "Depuración de Ubicaciones Técnicas/Equipos completada. Solo se eliminaron registros no usados en bitácora.",
+  "data": {
+    "alcance": "ubicaciones_equipos",
+    "inventario_elementos_candidatos": 0,
+    "inventario_elementos_eliminados": 0,
+    "equipos_candidatos": 43,
+    "equipos_eliminados": 43,
+    "ubicaciones_candidatas": 18,
+    "ubicaciones_eliminadas": 18,
+    "total_eliminados": 61
+  }
+}
+```
+
+## Transaction Safety
+
+All cleanup operations run within a database transaction:
+
+```php
+$resultado = DB::transaction(function () use ($alcance) {
+    // All deletion operations...
+    return [
+        'alcance' => $alcance,
+        'inventario_elementos_candidatos' => (int) $inventarioCandidatos,
+        'inventario_elementos_eliminados' => (int) $inventarioEliminados,
+        'equipos_candidatos' => (int) $equiposCandidatos,
+        'equipos_eliminados' => (int) $equiposEliminados,
+        'ubicaciones_candidatas' => (int) $ubicacionesCandidatas,
+        'ubicaciones_eliminadas' => (int) $ubicacionesEliminadas,
+        'total_eliminados' => $totalEliminados,
+    ];
+});
+```
+
+<Info>
+  If any deletion fails, the entire operation is rolled back. No partial deletions occur.
+</Info>
+
+## Usage Examples
+
+### Clean Inventory
+
+```bash
+curl -X POST https://api.example.com/api/v1/admin/depuracion/purgar-no-usados \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer {token}" \
+  -d '{
+    "confirmaciones": 3,
+    "alcance": "inventario"
+  }'
+```
+
+### Clean Equipment and Locations
+
+```bash
+curl -X POST https://api.example.com/api/v1/admin/depuracion/purgar-no-usados \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer {token}" \
+  -d '{
+    "confirmaciones": 3,
+    "alcance": "ubicaciones_equipos"
+  }'
+```
+
+## Safety Mechanisms
+
+<AccordionGroup>
+  <Accordion title="Confirmation Requirement">
+    The `confirmaciones` parameter must be exactly `3`. This prevents accidental API calls from triggering destructive operations.
+
+    ```php
+    $request->validate([
+        'confirmaciones' => ['required', 'integer', 'in:3'],
+    ]);
+    ```
+  </Accordion>
+
+  <Accordion title="Usage Checks">
+    All deletion queries use `whereDoesntHave()` to verify records are truly orphaned before deletion.
+
+    ```php
+    ->whereDoesntHave('entradas')
+    ->whereDoesntHave('entradasDirectas')
+    ->whereDoesntHave('entradasPivot')
+    ->whereDoesntHave('equipos')
+    ```
+  </Accordion>
+
+  <Accordion title="Transaction Rollback">
+    Database transactions ensure atomicity. If any step fails, all changes are reverted.
+
+    ```php
+    DB::transaction(function () use ($alcance) {
+        // If this throws, entire transaction rolls back
+    });
+    ```
+  </Accordion>
+
+  <Accordion title="Candidate Reporting">
+    The response includes both candidate count (before deletion) and actual deletion count, allowing verification that the operation completed as expected.
+
+    ```json
+    {
+      "inventario_elementos_candidatos": 127,
+      "inventario_elementos_eliminados": 127
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Recommended Workflow
+
+<Steps>
+  <Step title="Review Usage Statistics">
+    Query inventory/equipment tables to understand current usage:
+
+    ```sql
+    SELECT COUNT(*) FROM inv_elementos_red WHERE id NOT IN (
+      SELECT DISTINCT inventario_id FROM entradas_bitacora WHERE inventario_id IS NOT NULL
+    );
+    ```
+  </Step>
+
+  <Step title="Backup Database">
+    Create a database backup before executing cleanup operations:
+
+    ```bash
+    php artisan backup:run
+    ```
+  </Step>
+
+  <Step title="Execute Cleanup">
+    Run the cleanup endpoint with the appropriate scope:
+
+    ```json
+    {
+      "confirmaciones": 3,
+      "alcance": "inventario"
+    }
+    ```
+  </Step>
+
+  <Step title="Verify Results">
+    Check the response to confirm the expected number of records were deleted:
+
+    ```json
+    {
+      "total_eliminados": 127
+    }
+    ```
+  </Step>
+</Steps>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Maintenance" icon="wrench" href="/admin/maintenance">
+    Scheduled cleanup commands for attachments and imports
+  </Card>
+  <Card title="Catalog Management" icon="list" href="/admin/catalog-management">
+    Manage catalogs with usage protection
+  </Card>
+  <Card title="Inventory Import" icon="upload" href="/guides/inventory-import">
+    Import NMS/EMS inventory elements
+  </Card>
+  <Card title="Equipment Management" icon="server" href="/features/equipment-locations">
+    Manage technical locations and equipment
+  </Card>
+</CardGroup>

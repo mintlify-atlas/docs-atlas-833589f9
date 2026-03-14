@@ -1,0 +1,234 @@
+---
+title: 'External Systems'
+description: 'Query registered external systems'
+---
+
+## Get External Systems
+
+```http
+GET /api/v1/sistemas-externos
+```
+
+Retrieve all active external systems registered in the platform. External systems represent third-party applications or services that can be referenced in operational log entries.
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/sistemas-externos"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "JIRA",
+      "nombre": "Jira Service Management",
+      "descripcion": "Sistema de gestión de tickets e incidentes",
+      "url_base": "https://company.atlassian.net",
+      "url_template": "https://company.atlassian.net/browse/{id}",
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z"
+    },
+    {
+      "id": 2,
+      "codigo": "SAP",
+      "nombre": "SAP PM",
+      "descripcion": "Sistema de mantenimiento preventivo SAP",
+      "url_base": "https://sap.company.com",
+      "url_template": "https://sap.company.com/pm/order/{id}",
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z"
+    },
+    {
+      "id": 3,
+      "codigo": "ZABBIX",
+      "nombre": "Zabbix Monitoring",
+      "descripcion": "Sistema de monitoreo de infraestructura",
+      "url_base": "https://monitoring.company.com",
+      "url_template": "https://monitoring.company.com/zabbix.php?action=problem.view&filter_name={id}",
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z"
+    }
+  ]
+}
+```
+
+## Response Fields
+
+<ResponseField name="id" type="integer">
+  External system ID
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  System code/identifier (unique)
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  System name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  System description
+</ResponseField>
+
+<ResponseField name="url_base" type="string">
+  Base URL of the external system
+</ResponseField>
+
+<ResponseField name="url_template" type="string">
+  URL template for generating direct links to resources. Use `{id}` placeholder for the external reference ID.
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  Active status (1 = active, 0 = inactive)
+</ResponseField>
+
+## URL Template Usage
+
+The `url_template` field contains a parameterized URL with `{id}` placeholder:
+
+```javascript
+const system = {
+  url_template: "https://company.atlassian.net/browse/{id}"
+};
+
+const externoId = "TICKET-1234";
+const fullUrl = system.url_template.replace('{id}', externoId);
+// Result: "https://company.atlassian.net/browse/TICKET-1234"
+```
+
+This allows the application to generate direct links to external resources:
+
+```html
+<a href="https://company.atlassian.net/browse/TICKET-1234" target="_blank">
+  TICKET-1234
+</a>
+```
+
+## Integration with Entry References
+
+External systems are used when creating external references for operational log entries:
+
+```javascript
+// First, get available external systems
+const systems = await fetch('/api/v1/sistemas-externos').then(r => r.json());
+const jiraSystem = systems.data.find(s => s.codigo === 'JIRA');
+
+// Then create an entry with external reference
+const entryData = {
+  titulo: "Incidente reportado en Jira",
+  cuerpo_texto: "Ver detalles en el ticket asociado",
+  fecha_inicio: "2026-03-14 10:00:00",
+  entrada_criterio_id: 2,
+  entrada_impacto_id: 1,
+  // External reference is added via separate endpoint after entry creation
+};
+
+const entry = await fetch('/api/v1/entradas', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(entryData)
+}).then(r => r.json());
+
+// Add external reference
+await fetch('/api/v1/referencias', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    entrada_id: entry.data.id,
+    sistema_externo_id: jiraSystem.id,
+    externo_id: 'TICKET-1234',
+    descripcion: 'Ticket de incidente relacionado'
+  })
+});
+```
+
+## Common External Systems
+
+Typical external systems integrated with Bitácora Operativa:
+
+### Ticketing Systems
+- **Jira**: Issue tracking and project management
+- **ServiceNow**: IT service management
+- **Zendesk**: Customer support ticketing
+
+### Monitoring Systems
+- **Zabbix**: Infrastructure monitoring
+- **Nagios**: Network monitoring
+- **Prometheus**: Metrics and alerting
+- **Grafana**: Metrics visualization
+
+### Maintenance Systems
+- **SAP PM**: Preventive maintenance management
+- **IBM Maximo**: Asset management
+- **CMMS**: Computerized maintenance management
+
+### Other Integrations
+- **GitHub**: Code repository issues
+- **GitLab**: Issue tracking
+- **Confluence**: Documentation references
+
+## Filtering
+
+This endpoint returns only active systems (`activo = 1`). Inactive systems are excluded from the response.
+
+## Caching Recommendations
+
+External systems rarely change, so it's recommended to cache this data:
+
+```javascript
+class ExternalSystemsCache {
+  constructor() {
+    this.systems = null;
+    this.lastFetch = null;
+    this.TTL = 3600000; // 1 hour
+  }
+  
+  async getSystems() {
+    const now = Date.now();
+    if (!this.systems || (now - this.lastFetch) > this.TTL) {
+      const response = await fetch('/api/v1/sistemas-externos');
+      this.systems = await response.json();
+      this.lastFetch = now;
+    }
+    return this.systems;
+  }
+  
+  getSystemById(id) {
+    return this.systems?.data.find(s => s.id === id);
+  }
+  
+  getSystemByCode(codigo) {
+    return this.systems?.data.find(s => s.codigo === codigo);
+  }
+  
+  buildUrl(codigo, externoId) {
+    const system = this.getSystemByCode(codigo);
+    if (!system?.url_template) return null;
+    return system.url_template.replace('{id}', externoId);
+  }
+}
+
+const cache = new ExternalSystemsCache();
+
+// Usage
+const url = cache.buildUrl('JIRA', 'TICKET-1234');
+```
+
+## Admin Management
+
+Administrators can manage external systems via admin endpoints:
+
+- Create: `POST /api/v1/admin/sistemas-externos`
+- Update: `PUT /api/v1/admin/sistemas-externos/{id}`
+- Delete: `DELETE /api/v1/admin/sistemas-externos/{id}`
+
+See the admin catalog management documentation for details on managing external systems.

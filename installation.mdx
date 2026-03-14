@@ -1,0 +1,964 @@
+---
+title: Installation
+description: Comprehensive installation guide for Bitácora Operativa - from requirements to production deployment
+---
+
+## System Requirements
+
+Before installing Bitácora Operativa, ensure your system meets the following requirements:
+
+### Backend Requirements
+
+<CardGroup cols={2}>
+  <Card title="PHP" icon="php">
+    **Version:** 8.1 or higher
+    
+    Required for Laravel 10 framework
+  </Card>
+  
+  <Card title="Composer" icon="box">
+    **Version:** 2.x or higher
+    
+    PHP dependency manager
+  </Card>
+  
+  <Card title="MySQL" icon="database">
+    **Version:** 8.0 or higher
+    
+    Relational database server
+  </Card>
+  
+  <Card title="Web Server" icon="server">
+    **Options:** Nginx or Apache
+    
+    For production deployments
+  </Card>
+</CardGroup>
+
+### PHP Extensions
+
+The following PHP extensions are required:
+
+<CodeGroup>
+```bash Core Extensions
+# Image processing (required)
+gd
+
+# MySQL connectivity
+mysqlnd
+pdo
+pdo_mysql
+mysqli
+```
+
+```bash Laravel Extensions
+# Framework requirements
+opcache
+xml
+dom
+xmlreader
+xmlwriter
+simplexml
+xsl
+ctype
+mbstring
+tokenizer
+json
+```
+
+```bash Additional Extensions
+# File and system operations
+calendar
+curl
+exif
+ffi
+fileinfo
+ftp
+gettext
+iconv
+phar
+posix
+readline
+shmop
+sockets
+sysvmsg
+sysvsem
+sysvshm
+zip
+```
+</CodeGroup>
+
+<Warning>
+The **GD extension** is mandatory for image processing. Uploaded images are normalized to PNG format.
+</Warning>
+
+### Frontend Requirements
+
+- **Node.js**: 20.x or higher (LTS recommended)
+- **npm**: Comes bundled with Node.js
+
+### Verify Installation
+
+Check your environment before proceeding:
+
+```bash
+# Check PHP version
+php -v
+# Should output: PHP 8.1.x or higher
+
+# Check Composer version
+composer -V
+# Should output: Composer version 2.x
+
+# Check Node.js version
+node -v
+# Should output: v20.x or higher
+
+# Check MySQL version
+mysql --version
+# Should output: mysql Ver 8.0.x
+
+# Verify GD extension
+php -m | grep -i gd
+# Should output: gd
+```
+
+## Development Installation
+
+Follow these steps for a complete development setup:
+
+<Steps>
+  <Step title="Clone the Repository">
+    Clone the Bitácora Operativa source code:
+    
+    ```bash
+    git clone <repository-url>
+    cd bitacora-operativa
+    ```
+  </Step>
+
+  <Step title="Configure Environment Variables">
+    Copy the example environment file:
+    
+    ```bash
+    cp .env.example .env
+    ```
+    
+    Edit `.env` with your preferred editor:
+    
+    ```bash
+    nano .env
+    # or
+    vim .env
+    ```
+    
+    Configure the essential settings:
+    
+    <CodeGroup>
+    ```bash Application Settings
+    APP_NAME="Bitácora Operativa"
+    APP_ENV=local
+    APP_DEBUG=true
+    APP_URL=http://localhost:8000
+    ```
+    
+    ```bash Database Configuration
+    DB_CONNECTION=mysql
+    DB_HOST=127.0.0.1
+    DB_PORT=3306
+    DB_DATABASE=bitacora_db
+    DB_USERNAME=root
+    DB_PASSWORD=your_secure_password
+    ```
+    
+    ```bash Session & Cache
+    SESSION_DRIVER=file
+    SESSION_LIFETIME=120
+    CACHE_DRIVER=file
+    QUEUE_CONNECTION=sync
+    ```
+    
+    ```bash Rate Limiting (Development)
+    # Disabled for local development
+    RATE_LIMIT_API_ENABLED=false
+    RATE_LIMIT_API_MAX_ATTEMPTS=6000
+    RATE_LIMIT_API_DECAY_MINUTES=1
+    
+    RATE_LIMIT_LOGIN_ENABLED=false
+    RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+    RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+    ```
+    </CodeGroup>
+  </Step>
+
+  <Step title="Create Database">
+    Create the MySQL database:
+    
+    ```bash
+    # Login to MySQL
+    mysql -u root -p
+    ```
+    
+    ```sql
+    -- Create database
+    CREATE DATABASE bitacora_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    
+    -- Verify
+    SHOW DATABASES LIKE 'bitacora_db';
+    
+    -- Exit
+    EXIT;
+    ```
+  </Step>
+
+  <Step title="Install PHP Dependencies">
+    Install Laravel and required packages:
+    
+    ```bash
+    composer install
+    ```
+    
+    This installs:
+    - Laravel Framework 10.x
+    - Laravel Sanctum 3.x (authentication)
+    - Spatie Laravel Permission 6.x (authorization)
+    - Guzzle HTTP client
+    - Development tools (Pint, Tinker, etc.)
+    
+    <Info>
+    The installation may take a few minutes depending on your internet connection.
+    </Info>
+  </Step>
+
+  <Step title="Install Node.js Dependencies">
+    Install frontend packages:
+    
+    ```bash
+    npm install
+    ```
+    
+    This installs:
+    - Vue 3.5.x
+    - Vite 5.x
+    - Vue Router 5.x
+    - Tailwind CSS 3.x
+    - TipTap editor
+    - Chart.js
+    - Axios
+  </Step>
+
+  <Step title="Generate Application Key">
+    Generate a unique encryption key:
+    
+    ```bash
+    php artisan key:generate
+    ```
+    
+    This updates the `APP_KEY` in your `.env` file.
+    
+    <Warning>
+    Never commit your `.env` file or share your `APP_KEY` publicly. Each environment should have its own unique key.
+    </Warning>
+  </Step>
+
+  <Step title="Run Database Migrations">
+    Create the database schema:
+    
+    ```bash
+    php artisan migrate
+    ```
+    
+    This creates 12 migration groups:
+    
+    1. **usuarios** - User accounts
+    2. **spatie_permission_tables** - Roles and permissions
+    3. **configuracion_tables** - System configuration
+    4. **dm_ubicaciones_y_equipos_tables** - Technical locations & equipment
+    5. **catalogos_operativos_tables** - Operational catalogs
+    6. **pm_tables** - PM matrix
+    7. **entradas_bitacora_tables** - Operational log entries
+    8. **adjuntos_table** - File attachments
+    9. **inventario_catalogos_tables** - Inventory catalogs
+    10. **inventario_importaciones_tables** - Import rules
+    11. **inventario_elementos_tables** - Network elements
+    12. **sistemas_externos_tables** - External systems
+  </Step>
+
+  <Step title="Seed Initial Data">
+    Populate the database with initial data:
+    
+    ```bash
+    php artisan db:seed
+    ```
+    
+    This runs the following seeders:
+    
+    - **ConfiguracionSistemaSeeder**: Creates default users and system config
+    - **CatalogoOperativoSeeder**: Operational criteria and impact catalogs
+    - **PmLikeSeeder**: PM order/activity classes and matrix
+    - **SistemasExternosSeeder**: External system definitions
+    - **InventarioRedesDominiosSeeder**: Network domains and sample elements
+    - **ImportRuleSeeder**: CSV import rule templates
+    
+    <Info>
+    Two default users are created:
+    - Admin: `admin@bitacora.test` / `12345678`
+    - Operator: `operador@bitacora.test` / `12345678`
+    </Info>
+  </Step>
+
+  <Step title="Create Storage Symlink">
+    Link the public storage directory:
+    
+    ```bash
+    php artisan storage:link
+    ```
+    
+    This creates a symbolic link from `public/storage` to `storage/app/public`, allowing uploaded files to be publicly accessible.
+  </Step>
+
+  <Step title="Set Directory Permissions">
+    Ensure Laravel can write to required directories:
+    
+    ```bash
+    # Storage and cache directories
+    chmod -R 775 storage bootstrap/cache
+    
+    # If using www-data user (production)
+    chown -R www-data:www-data storage bootstrap/cache
+    ```
+  </Step>
+
+  <Step title="Start Development Servers">
+    Launch the application:
+    
+    **Terminal 1 - Laravel Backend:**
+    ```bash
+    php artisan serve --host=0.0.0.0 --port=8000
+    ```
+    
+    **Terminal 2 - Vite Frontend:**
+    ```bash
+    npm run dev -- --host 127.0.0.1 --port 5173
+    ```
+    
+    Access the application at: `http://localhost:8000`
+  </Step>
+</Steps>
+
+## Production Installation
+
+For production deployments, follow these additional steps:
+
+### Pre-Deployment Checklist
+
+<Steps>
+  <Step title="Server Requirements">
+    Ensure your production server has:
+    
+    - PHP 8.1+ with all required extensions (including GD)
+    - Composer installed globally
+    - MySQL 8 database server
+    - Web server (Nginx or Apache) configured to serve from `public/`
+    - SSL certificate for HTTPS
+  </Step>
+
+  <Step title="Environment Configuration">
+    Configure production environment variables:
+    
+    <CodeGroup>
+    ```bash Application (Production)
+    APP_NAME="Bitácora Operativa"
+    APP_ENV=production
+    APP_DEBUG=false
+    APP_URL=https://your-domain.com
+    ```
+    
+    ```bash Database (Production)
+    DB_CONNECTION=mysql
+    DB_HOST=your-db-host
+    DB_PORT=3306
+    DB_DATABASE=bitacora_production
+    DB_USERNAME=bitacora_user
+    DB_PASSWORD=strong_random_password
+    ```
+    
+    ```bash Rate Limiting (Production)
+    # Enable rate limiting in production
+    RATE_LIMIT_API_ENABLED=true
+    RATE_LIMIT_API_MAX_ATTEMPTS=6000
+    RATE_LIMIT_API_DECAY_MINUTES=1
+    
+    RATE_LIMIT_LOGIN_ENABLED=true
+    RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+    RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+    ```
+    
+    ```bash Session & Cache (Production)
+    SESSION_DRIVER=database
+    # or use redis for better performance
+    # SESSION_DRIVER=redis
+    
+    CACHE_DRIVER=file
+    # or use redis
+    # CACHE_DRIVER=redis
+    
+    QUEUE_CONNECTION=database
+    # or use redis
+    # QUEUE_CONNECTION=redis
+    ```
+    </CodeGroup>
+    
+    <Warning>
+    **Critical:** Set `APP_DEBUG=false` in production to prevent sensitive information disclosure.
+    </Warning>
+  </Step>
+
+  <Step title="Security Hardening">
+    - Generate a strong, unique `APP_KEY`
+    - Use environment-specific `.env` (never commit to version control)
+    - Configure firewall rules to restrict database access
+    - Enable HTTPS/SSL for all traffic
+    - Change default user passwords immediately
+    - Review and configure rate limiting appropriately
+  </Step>
+</Steps>
+
+### Production Deployment
+
+<Steps>
+  <Step title="Install Dependencies (Production)">
+    Install only production dependencies:
+    
+    ```bash
+    composer install --no-dev --optimize-autoloader
+    npm ci
+    ```
+    
+    The `--no-dev` flag excludes development packages, and `--optimize-autoloader` generates an optimized class map.
+  </Step>
+
+  <Step title="Build Frontend Assets">
+    Compile optimized production assets:
+    
+    ```bash
+    npm run build
+    ```
+    
+    This creates optimized, minified bundles in `public/build/`.
+  </Step>
+
+  <Step title="Create Storage Link">
+    ```bash
+    php artisan storage:link
+    ```
+  </Step>
+
+  <Step title="Run Migrations">
+    Apply database migrations:
+    
+    ```bash
+    php artisan migrate --force
+    ```
+    
+    The `--force` flag is required in production environments.
+    
+    <Warning>
+    Always backup your database before running migrations in production.
+    </Warning>
+  </Step>
+
+  <Step title="Seed Initial Data">
+    Populate initial data:
+    
+    ```bash
+    php artisan db:seed --force
+    ```
+    
+    <Info>
+    Remember to change the default user passwords immediately after seeding.
+    </Info>
+  </Step>
+
+  <Step title="Optimize Performance">
+    Cache configuration and routes for better performance:
+    
+    ```bash
+    # Clear any existing caches
+    php artisan optimize:clear
+    
+    # Cache configuration
+    php artisan config:cache
+    
+    # Cache routes
+    php artisan route:cache
+    
+    # Cache views
+    php artisan view:cache
+    ```
+    
+    <Note>
+    After changing `.env` or configuration files, run `php artisan optimize:clear` followed by the cache commands again.
+    </Note>
+  </Step>
+
+  <Step title="Configure Web Server">
+    **Nginx Configuration Example:**
+    
+    ```nginx
+    server {
+        listen 80;
+        listen [::]:80;
+        server_name your-domain.com;
+        return 301 https://$server_name$request_uri;
+    }
+    
+    server {
+        listen 443 ssl http2;
+        listen [::]:443 ssl http2;
+        server_name your-domain.com;
+        root /var/www/bitacora-operativa/public;
+    
+        ssl_certificate /path/to/certificate.crt;
+        ssl_certificate_key /path/to/private.key;
+    
+        add_header X-Frame-Options "SAMEORIGIN";
+        add_header X-Content-Type-Options "nosniff";
+    
+        index index.php;
+    
+        charset utf-8;
+    
+        location / {
+            try_files $uri $uri/ /index.php?$query_string;
+        }
+    
+        location = /favicon.ico { access_log off; log_not_found off; }
+        location = /robots.txt  { access_log off; log_not_found off; }
+    
+        error_page 404 /index.php;
+    
+        location ~ \.php$ {
+            fastcgi_pass unix:/var/run/php/php8.1-fpm.sock;
+            fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+            include fastcgi_params;
+        }
+    
+        location ~ /\.(?!well-known).* {
+            deny all;
+        }
+    }
+    ```
+    
+    **Apache Configuration Example:**
+    
+    ```apache
+    <VirtualHost *:80>
+        ServerName your-domain.com
+        Redirect permanent / https://your-domain.com/
+    </VirtualHost>
+    
+    <VirtualHost *:443>
+        ServerName your-domain.com
+        DocumentRoot /var/www/bitacora-operativa/public
+    
+        SSLEngine on
+        SSLCertificateFile /path/to/certificate.crt
+        SSLCertificateKeyFile /path/to/private.key
+    
+        <Directory /var/www/bitacora-operativa/public>
+            AllowOverride All
+            Require all granted
+        </Directory>
+    
+        ErrorLog ${APACHE_LOG_DIR}/bitacora-error.log
+        CustomLog ${APACHE_LOG_DIR}/bitacora-access.log combined
+    </VirtualHost>
+    ```
+  </Step>
+
+  <Step title="Set Production Permissions">
+    ```bash
+    # Set ownership to web server user
+    chown -R www-data:www-data /var/www/bitacora-operativa
+    
+    # Set directory permissions
+    find /var/www/bitacora-operativa -type d -exec chmod 755 {} \;
+    
+    # Set file permissions
+    find /var/www/bitacora-operativa -type f -exec chmod 644 {} \;
+    
+    # Storage and cache need write permissions
+    chmod -R 775 /var/www/bitacora-operativa/storage
+    chmod -R 775 /var/www/bitacora-operativa/bootstrap/cache
+    ```
+  </Step>
+</Steps>
+
+### Updating Production
+
+For subsequent releases:
+
+<Steps>
+  <Step title="Pull Latest Code">
+    ```bash
+    git pull origin main
+    ```
+  </Step>
+
+  <Step title="Update Dependencies (if changed)">
+    ```bash
+    composer install --no-dev --optimize-autoloader
+    npm ci
+    ```
+  </Step>
+
+  <Step title="Rebuild Frontend">
+    ```bash
+    npm run build
+    ```
+  </Step>
+
+  <Step title="Run New Migrations">
+    ```bash
+    php artisan migrate --force
+    ```
+  </Step>
+
+  <Step title="Refresh Caches">
+    ```bash
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    ```
+  </Step>
+</Steps>
+
+## Configuration Options
+
+Detailed explanation of key `.env` configuration options:
+
+### Application Settings
+
+```bash
+# Application name displayed in UI
+APP_NAME="Bitácora Operativa"
+
+# Environment: local, staging, production
+APP_ENV=production
+
+# Debug mode (MUST be false in production)
+APP_DEBUG=false
+
+# Application URL (used for generating links)
+APP_URL=https://your-domain.com
+```
+
+### Database Configuration
+
+```bash
+# Database connection type
+DB_CONNECTION=mysql
+
+# Database host
+DB_HOST=127.0.0.1
+
+# Database port (default MySQL: 3306)
+DB_PORT=3306
+
+# Database name
+DB_DATABASE=bitacora_db
+
+# Database credentials
+DB_USERNAME=bitacora_user
+DB_PASSWORD=secure_password
+```
+
+### Rate Limiting
+
+<Info>
+Rate limiting protects your application from abuse and denial-of-service attacks.
+</Info>
+
+```bash
+# Enable/disable API rate limiting
+RATE_LIMIT_API_ENABLED=true
+
+# Maximum API requests per decay period
+RATE_LIMIT_API_MAX_ATTEMPTS=6000
+
+# Rate limit reset period (minutes)
+RATE_LIMIT_API_DECAY_MINUTES=1
+
+# Enable/disable login rate limiting
+RATE_LIMIT_LOGIN_ENABLED=true
+
+# Maximum login attempts per decay period
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+
+# Login rate limit reset period (seconds)
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+
+<Warning>
+After changing rate limit settings, run `php artisan optimize:clear` to apply changes.
+</Warning>
+
+### Session Configuration
+
+```bash
+# Session driver: file, database, redis, memcached
+SESSION_DRIVER=file
+
+# Session lifetime in minutes
+SESSION_LIFETIME=120
+```
+
+### Cache Configuration
+
+```bash
+# Cache driver: file, database, redis, memcached
+CACHE_DRIVER=file
+
+# Queue connection: sync, database, redis
+QUEUE_CONNECTION=sync
+```
+
+## Maintenance & Cleanup
+
+### Scheduled Cleanup Tasks
+
+Set up automated cleanup for temporary files:
+
+<CodeGroup>
+```bash Cleanup Commands
+# Clean temporary attachments older than 24 hours (dry run)
+php artisan adjuntos:cleanup --hours=24 --dry-run
+
+# Execute attachment cleanup
+php artisan adjuntos:cleanup --hours=24
+
+# Clean import files older than 24 hours (dry run)
+php artisan imports:cleanup --hours=24 --dry-run
+
+# Execute import cleanup
+php artisan imports:cleanup --hours=24
+```
+
+```cron Cron Schedule
+# Add to crontab for automated cleanup
+# Clean attachments daily at 2 AM
+0 2 * * * cd /var/www/bitacora-operativa && php artisan adjuntos:cleanup --hours=24
+
+# Clean imports daily at 3 AM
+0 3 * * * cd /var/www/bitacora-operativa && php artisan imports:cleanup --hours=24
+```
+</CodeGroup>
+
+<Tip>
+Cleanup operations are also available through the admin UI at **Configuration > System Configuration > Maintenance**.
+</Tip>
+
+### Cleanup Operations
+
+The cleanup commands handle:
+
+- **Temporary attachments** in database (`entrada_id = NULL`)
+- **Orphaned files** on disk without database records
+- **Import source files** referenced in `inv_importaciones_redes.fuente`
+- **Orphaned import files** in `storage/app/imports` without references
+
+## Verification Steps
+
+After installation, verify everything is working correctly:
+
+<Steps>
+  <Step title="Database Connection">
+    ```bash
+    php artisan db:show
+    ```
+    
+    Should display your database connection details.
+  </Step>
+
+  <Step title="Route List">
+    ```bash
+    php artisan route:list
+    ```
+    
+    Should display all registered routes including API endpoints.
+  </Step>
+
+  <Step title="Storage Link">
+    ```bash
+    ls -la public/storage
+    ```
+    
+    Should show a symbolic link to `../../storage/app/public`.
+  </Step>
+
+  <Step title="Permissions">
+    ```bash
+    # Check write permissions
+    touch storage/test.txt
+    rm storage/test.txt
+    ```
+    
+    Should complete without errors.
+  </Step>
+
+  <Step title="Web Access">
+    Navigate to your application URL and verify:
+    
+    - Login page loads correctly
+    - Can login with default credentials
+    - Dashboard displays after login
+    - Timeline is accessible (if public timeline is enabled)
+  </Step>
+
+  <Step title="API Test">
+    ```bash
+    curl http://localhost:8000/api/v1/entradas
+    ```
+    
+    Should return a JSON response with entries.
+  </Step>
+</Steps>
+
+## Optional: Podman Setup
+
+If using the optional Podman containerization:
+
+```bash
+# Start MySQL container
+make up
+
+# Start Laravel server
+make serve
+
+# Start Vite dev server
+make dev
+
+# Stop containers
+make down
+```
+
+## Troubleshooting
+
+### Common Installation Issues
+
+<AccordionGroup>
+  <Accordion title="GD Extension Not Found">
+    **Problem:** PHP GD extension is not installed.
+    
+    **Solution:**
+    ```bash
+    # Ubuntu/Debian
+    sudo apt-get install php8.1-gd
+    
+    # CentOS/RHEL
+    sudo yum install php81-gd
+    
+    # Verify
+    php -m | grep gd
+    ```
+  </Accordion>
+
+  <Accordion title="Storage Link Failed">
+    **Problem:** `storage:link` command fails or doesn't create symlink.
+    
+    **Solution:**
+    ```bash
+    # Remove existing link if present
+    rm public/storage
+    
+    # Recreate link
+    php artisan storage:link
+    
+    # Verify
+    ls -la public/storage
+    ```
+  </Accordion>
+
+  <Accordion title="Permission Denied Errors">
+    **Problem:** Laravel cannot write to storage or cache directories.
+    
+    **Solution:**
+    ```bash
+    # Set correct permissions
+    chmod -R 775 storage bootstrap/cache
+    
+    # Set correct ownership (replace www-data with your web server user)
+    chown -R www-data:www-data storage bootstrap/cache
+    ```
+  </Accordion>
+
+  <Accordion title="Database Migration Errors">
+    **Problem:** Migrations fail with connection or syntax errors.
+    
+    **Solution:**
+    ```bash
+    # Verify database exists
+    mysql -u root -p -e "SHOW DATABASES LIKE 'bitacora_db';"
+    
+    # Test connection
+    php artisan db:show
+    
+    # Clear config cache and retry
+    php artisan config:clear
+    php artisan migrate
+    ```
+  </Accordion>
+
+  <Accordion title="Vite Build Errors">
+    **Problem:** npm run build fails with module errors.
+    
+    **Solution:**
+    ```bash
+    # Clear cache and reinstall
+    rm -rf node_modules package-lock.json
+    npm install
+    
+    # Clear Vite cache
+    rm -rf node_modules/.vite
+    
+    # Rebuild
+    npm run build
+    ```
+  </Accordion>
+
+  <Accordion title="Rate Limit Not Applied">
+    **Problem:** Rate limit changes don't take effect.
+    
+    **Solution:**
+    ```bash
+    # Clear all caches
+    php artisan optimize:clear
+    
+    # Rebuild cache (production)
+    php artisan config:cache
+    php artisan route:cache
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quick Start Guide" icon="rocket" href="/quickstart">
+    Learn how to create your first operational entry
+  </Card>
+  
+  <Card title="User Management" icon="users">
+    Set up additional users and configure roles
+  </Card>
+  
+  <Card title="Import Configuration" icon="file-import">
+    Configure CSV import rules for network inventory
+  </Card>
+  
+  <Card title="System Configuration" icon="gear">
+    Customize application settings and behavior
+  </Card>
+</CardGroup>

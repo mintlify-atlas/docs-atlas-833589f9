@@ -1,0 +1,237 @@
+---
+title: 'Network Inventory'
+description: 'Query network inventory elements'
+---
+
+## Get Network Elements
+
+```http
+GET /api/v1/inventario/elementos
+```
+
+Retrieve network inventory elements (nodes, links, services, tunnels) with filtering and search capabilities.
+
+**Authentication**: None required
+
+### Query Parameters
+
+<ParamField query="red_id" type="integer">
+  Filter by network ID
+</ParamField>
+
+<ParamField query="q" type="string">
+  Search query (searches code, name, and type fields)
+</ParamField>
+
+<ParamField query="limit" type="integer" default="1000">
+  Maximum number of results to return (max: 1000)
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/inventario/elementos?red_id=1&q=router&limit=50"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "red_id": 1,
+      "tipo": "nodo",
+      "codigo": "RTR-001",
+      "nombre": "Router Principal",
+      "estado": "activo",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z",
+      "red": {
+        "id": 1,
+        "codigo": "NET-01",
+        "nombre": "Red Principal",
+        "descripcion": "Red troncal principal",
+        "activo": 1,
+        "dominios": [
+          {
+            "id": 1,
+            "codigo": "DOM-01",
+            "nombre": "Dominio A",
+            "activo": 1
+          }
+        ]
+      },
+      "detalleNodo": {
+        "id": 1,
+        "elemento_id": 1,
+        "ip_gestion": "192.168.1.1",
+        "marca": "Cisco",
+        "modelo": "ASR-9000",
+        "ubicacion_fisica": "Datacenter 1, Rack A-10"
+      },
+      "detalleEnlace": null,
+      "detalleServicio": null,
+      "detalleTunel": null
+    },
+    {
+      "id": 2,
+      "red_id": 1,
+      "tipo": "enlace",
+      "codigo": "ENL-001",
+      "nombre": "Enlace Principal A-B",
+      "estado": "activo",
+      "red": {
+        "id": 1,
+        "codigo": "NET-01",
+        "nombre": "Red Principal"
+      },
+      "detalleNodo": null,
+      "detalleEnlace": {
+        "id": 1,
+        "elemento_id": 2,
+        "nodo_a_id": 1,
+        "nodo_b_id": 3,
+        "capacidad_mbps": 10000,
+        "tecnologia": "Fibra Óptica"
+      },
+      "detalleServicio": null,
+      "detalleTunel": null
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Network element ID
+</ResponseField>
+
+<ResponseField name="red_id" type="integer">
+  Network ID this element belongs to
+</ResponseField>
+
+<ResponseField name="tipo" type="string">
+  Element type: `nodo`, `enlace`, `servicio`, or `tunel`
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Element code/identifier
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Element name
+</ResponseField>
+
+<ResponseField name="estado" type="string">
+  Element status (e.g., `activo`, `inactivo`)
+</ResponseField>
+
+<ResponseField name="red" type="object">
+  Network details including associated domains
+</ResponseField>
+
+<ResponseField name="detalleNodo" type="object">
+  Node-specific details (only present if tipo = "nodo")
+</ResponseField>
+
+<ResponseField name="detalleEnlace" type="object">
+  Link-specific details (only present if tipo = "enlace")
+</ResponseField>
+
+<ResponseField name="detalleServicio" type="object">
+  Service-specific details (only present if tipo = "servicio")
+</ResponseField>
+
+<ResponseField name="detalleTunel" type="object">
+  Tunnel-specific details (only present if tipo = "tunel")
+</ResponseField>
+
+## Element Types
+
+### Node (nodo)
+
+Represents network devices (routers, switches, servers).
+
+**detalleNodo fields**:
+- `ip_gestion` (string): Management IP address
+- `marca` (string): Brand/manufacturer
+- `modelo` (string): Device model
+- `ubicacion_fisica` (string): Physical location
+
+### Link (enlace)
+
+Represents connections between nodes.
+
+**detalleEnlace fields**:
+- `nodo_a_id` (integer): Source node ID
+- `nodo_b_id` (integer): Destination node ID
+- `capacidad_mbps` (integer): Link capacity in Mbps
+- `tecnologia` (string): Link technology
+
+### Service (servicio)
+
+Represents network services.
+
+**detalleServicio fields**:
+- Service-specific metadata
+
+### Tunnel (tunel)
+
+Represents VPN or overlay tunnels.
+
+**detalleTunel fields**:
+- Tunnel-specific metadata
+
+## Search Behavior
+
+The `q` parameter performs a partial match search across:
+- `codigo` (element code)
+- `nombre` (element name)
+- `tipo` (element type)
+
+Example:
+```bash
+# Find all routers
+curl "https://your-domain.com/api/v1/inventario/elementos?q=router"
+
+# Find elements in a specific network
+curl "https://your-domain.com/api/v1/inventario/elementos?red_id=1&limit=100"
+```
+
+## Filtering Active Elements
+
+This endpoint only returns elements with `estado = 'activo'`. Inactive elements are excluded from results.
+
+## Integration with Entries
+
+Network inventory elements can be associated with operational log entries:
+
+```javascript
+// When creating an entry, reference network elements
+const entryData = {
+  titulo: "Mantenimiento de Router",
+  cuerpo_texto: "Actualización de firmware",
+  inventario_elementos: [1, 2, 5], // Element IDs
+  // ... other fields
+};
+
+await fetch('/api/v1/entradas', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(entryData)
+});
+```
+
+## Performance Considerations
+
+<Warning>
+  The default limit is 1000 elements. For large inventories, use filtering parameters (`red_id`, `q`) to reduce result sets and improve response times.
+</Warning>
+
+```bash
+# Good: Filtered query
+curl "https://your-domain.com/api/v1/inventario/elementos?red_id=1&q=router&limit=50"
+
+# Avoid: Unfiltered query on large dataset
+curl "https://your-domain.com/api/v1/inventario/elementos"
+```

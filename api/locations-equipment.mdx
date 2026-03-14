@@ -1,0 +1,354 @@
+---
+title: 'Locations & Equipment'
+description: 'Query technical locations and equipment'
+---
+
+## Get Technical Locations
+
+```http
+GET /api/v1/ubicaciones
+```
+
+Retrieve technical locations with hierarchical filtering and search capabilities.
+
+**Authentication**: None required
+
+### Query Parameters
+
+<ParamField query="id" type="integer">
+  Filter by specific location ID
+</ParamField>
+
+<ParamField query="nivel_1" type="string">
+  Filter by level 1 code (2 characters)
+</ParamField>
+
+<ParamField query="nivel_2" type="string">
+  Filter by level 2 code (4 characters)
+</ParamField>
+
+<ParamField query="nivel_3" type="string">
+  Filter by level 3 code (2 characters)
+</ParamField>
+
+<ParamField query="q" type="string">
+  Search query (searches code, name, and all level fields)
+</ParamField>
+
+<ParamField query="limit" type="integer" default="unlimited">
+  Maximum number of results (max: 1000)
+</ParamField>
+
+<ParamField query="distinct_nivel" type="integer">
+  Return distinct values for a specific level (1, 2, or 3) instead of full records
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/ubicaciones?nivel_1=01&q=planta&limit=50"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "LOC-001",
+      "nombre": "Planta Principal",
+      "nivel_1": "01",
+      "nivel_2": "0001",
+      "nivel_3": "PP",
+      "nivel_4": null,
+      "nivel_5": null,
+      "nivel_6": null,
+      "nivel_7": null,
+      "nivel_8": null,
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z"
+    }
+  ],
+  "meta": {
+    "total": 150,
+    "shown": 1,
+    "limit": 50
+  }
+}
+```
+
+<ResponseField name="id" type="integer">
+  Location ID
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Location code
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Location name
+</ResponseField>
+
+<ResponseField name="nivel_1" type="string">
+  Level 1 code (2 characters)
+</ResponseField>
+
+<ResponseField name="nivel_2" type="string">
+  Level 2 code (4 characters)
+</ResponseField>
+
+<ResponseField name="nivel_3" type="string">
+  Level 3 code (2 characters)
+</ResponseField>
+
+<ResponseField name="nivel_4" type="string">
+  Level 4 code (optional)
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  Active status (1 = active)
+</ResponseField>
+
+### Distinct Level Values
+
+Retrieve unique values for a specific hierarchical level:
+
+```bash
+curl "https://your-domain.com/api/v1/ubicaciones?distinct_nivel=1"
+```
+
+**Response**:
+```json
+{
+  "data": ["01", "02", "03"]
+}
+```
+
+This is useful for building cascading dropdowns:
+
+```javascript
+// Get level 1 options
+const nivel1 = await fetch('/api/v1/ubicaciones?distinct_nivel=1').then(r => r.json());
+
+// Get level 2 options for selected level 1
+const nivel2 = await fetch('/api/v1/ubicaciones?distinct_nivel=2&nivel_1=01').then(r => r.json());
+
+// Get level 3 options for selected level 1 and 2
+const nivel3 = await fetch('/api/v1/ubicaciones?distinct_nivel=3&nivel_1=01&nivel_2=0001').then(r => r.json());
+```
+
+## Get Location Detail Levels
+
+```http
+GET /api/v1/ubicaciones/detalle-niveles
+```
+
+Retrieve metadata about location hierarchical levels.
+
+**Authentication**: None required
+
+### Query Parameters
+
+<ParamField query="nivel" type="integer">
+  Filter by level number (1-8)
+</ParamField>
+
+<ParamField query="rama_nivel_3" type="string">
+  Filter by branch at level 3 (2 characters)
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/ubicaciones/detalle-niveles?nivel=1"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "nivel": 1,
+      "codigo": "01",
+      "nombre": "Región Norte",
+      "descripcion": "Instalaciones en la región norte del país",
+      "rama_nivel_3": null,
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "nivel": 1,
+      "codigo": "02",
+      "nombre": "Región Sur",
+      "descripcion": "Instalaciones en la región sur del país",
+      "rama_nivel_3": null,
+      "activo": 1
+    }
+  ]
+}
+```
+
+<ResponseField name="nivel" type="integer">
+  Hierarchical level (1-8)
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Level code
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Level name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Level description
+</ResponseField>
+
+<ResponseField name="rama_nivel_3" type="string">
+  Branch identifier for level 3
+</ResponseField>
+
+## Get Equipment
+
+```http
+GET /api/v1/equipos
+```
+
+Retrieve equipment with location and search filtering.
+
+**Authentication**: None required
+
+### Query Parameters
+
+<ParamField query="ubicacion_tecnica_id" type="integer">
+  Filter by technical location ID
+</ParamField>
+
+<ParamField query="q" type="string">
+  Search query (searches code and name)
+</ParamField>
+
+<ParamField query="limit" type="integer" default="50 or 500">
+  Maximum results (default: 50, or 500 if ubicacion_tecnica_id provided, max: 1000)
+</ParamField>
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/equipos?ubicacion_tecnica_id=1&q=bomba&limit=100"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "EQ-001",
+      "nombre": "Bomba Centrífuga Principal",
+      "descripcion": "Bomba principal del sistema de enfriamiento",
+      "area": "Planta de Producción",
+      "ubicacion_tecnica_id": 1,
+      "activo": 1,
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "updated_at": "2026-03-14T10:00:00.000000Z",
+      "ubicacionTecnica": {
+        "id": 1,
+        "codigo": "LOC-001",
+        "nombre": "Planta Principal"
+      }
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Equipment ID
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Equipment code
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Equipment name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Equipment description
+</ResponseField>
+
+<ResponseField name="area" type="string">
+  Equipment area/zone
+</ResponseField>
+
+<ResponseField name="ubicacion_tecnica_id" type="integer">
+  Associated technical location ID
+</ResponseField>
+
+<ResponseField name="ubicacionTecnica" type="object">
+  Technical location details (loaded via relationship)
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  Active status (1 = active)
+</ResponseField>
+
+## Search Behavior
+
+Both locations and equipment support partial matching:
+
+```bash
+# Find all equipment with "pump" in code or name
+curl "https://your-domain.com/api/v1/equipos?q=pump"
+
+# Find all locations with "plant" in any field
+curl "https://your-domain.com/api/v1/ubicaciones?q=plant"
+```
+
+## Integration with Entries
+
+Locations and equipment can be associated with operational log entries:
+
+```javascript
+const entryData = {
+  titulo: "Mantenimiento de Bomba",
+  cuerpo_texto: "Reemplazo de sello mecánico",
+  ubicacion_tecnica_id: 1,  // Primary location
+  equipo_id: 5,              // Primary equipment
+  ubicaciones: [            // Additional locations
+    { id: 1 },
+    { id: 2 }
+  ],
+  equipos: [                // Additional equipment
+    { id: 5 },
+    { id: 6 }
+  ],
+  // ... other fields
+};
+
+await fetch('/api/v1/entradas', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(entryData)
+});
+```
+
+## Performance Notes
+
+<Info>
+  The equipment endpoint has adaptive default limits:
+  - **50 items** when querying without location filter
+  - **500 items** when filtering by `ubicacion_tecnica_id`
+  
+  This balances performance with usability for location-specific queries.
+</Info>
+
+<Warning>
+  Only active items (`activo = 1`) are returned. Inactive locations and equipment are excluded.
+</Warning>

@@ -1,0 +1,150 @@
+---
+title: 'API Overview'
+description: 'Introduction to the Bitácora Operativa REST API'
+---
+
+## Base URL
+
+All API endpoints are accessed via:
+
+```text
+/api/v1/*
+```
+
+For example:
+- Production: `https://your-domain.com/api/v1/entradas`
+- Development: `http://localhost/api/v1/entradas`
+
+## Response Format
+
+All responses are returned in JSON format with appropriate HTTP status codes.
+
+### Success Response
+
+```json
+{
+  "data": {
+    "id": 1,
+    "titulo": "Example entry",
+    "created_at": "2026-03-14T10:30:00.000000Z"
+  }
+}
+```
+
+### Collection Response
+
+Collection endpoints return paginated data:
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "titulo": "First entry"
+    },
+    {
+      "id": 2,
+      "titulo": "Second entry"
+    }
+  ],
+  "links": {
+    "first": "http://localhost/api/v1/entradas?page=1",
+    "last": "http://localhost/api/v1/entradas?page=10",
+    "prev": null,
+    "next": "http://localhost/api/v1/entradas?page=2"
+  },
+  "meta": {
+    "current_page": 1,
+    "from": 1,
+    "last_page": 10,
+    "per_page": 20,
+    "to": 20,
+    "total": 200
+  }
+}
+```
+
+## Error Codes
+
+The API uses standard HTTP status codes:
+
+| Code | Description |
+|------|-------------|
+| `200` | Success - Request completed successfully |
+| `201` | Created - Resource created successfully |
+| `204` | No Content - Request successful, no content to return |
+| `400` | Bad Request - Invalid request parameters |
+| `401` | Unauthorized - Authentication required |
+| `403` | Forbidden - Insufficient permissions |
+| `404` | Not Found - Resource not found |
+| `422` | Unprocessable Entity - Validation error |
+| `429` | Too Many Requests - Rate limit exceeded |
+| `500` | Internal Server Error - Server error |
+
+### Error Response Format
+
+```json
+{
+  "message": "The given data was invalid.",
+  "errors": {
+    "titulo": [
+      "El campo título es obligatorio."
+    ],
+    "fecha_inicio": [
+      "El campo fecha de inicio debe ser una fecha válida."
+    ]
+  }
+}
+```
+
+## Pagination
+
+Most collection endpoints support pagination:
+
+<ParamField query="page" type="integer" default="1">
+  Page number to retrieve
+</ParamField>
+
+<ParamField query="per_page" type="integer" default="20">
+  Number of items per page (max: 100)
+</ParamField>
+
+### Pagination Example
+
+```bash
+curl "https://your-domain.com/api/v1/entradas?page=2&per_page=50"
+```
+
+## Filtering
+
+Many endpoints support filtering via query parameters. Common filters include:
+
+- **Date ranges**: `desde` and `hasta` parameters
+- **Text search**: `q` or `texto` parameters
+- **Status filters**: `publicado`, `activo`
+- **Related resource filters**: `criterio_id`, `impacto_id`, etc.
+
+Example:
+
+```bash
+curl "https://your-domain.com/api/v1/entradas?desde=2026-01-01&hasta=2026-03-14&criterio_id=1"
+```
+
+## Data Types
+
+Common data types used in the API:
+
+- **DateTime**: ISO 8601 format (`2026-03-14T10:30:00.000000Z`)
+- **Date**: Format `YYYY-MM-DD` (`2026-03-14`)
+- **Boolean**: Represented as `0` (false) or `1` (true) in database, `true`/`false` in JSON
+- **Integer**: Whole numbers
+- **String**: Text values
+- **Array**: Lists of values
+
+## CORS
+
+The API supports Cross-Origin Resource Sharing (CORS) for web applications. Ensure your frontend application sends proper CORS headers when making requests from a different domain.
+
+## Versioning
+
+The API is versioned via the URL path (`/api/v1/`). When breaking changes are introduced, a new version will be created (`/api/v2/`) while maintaining backward compatibility with previous versions.

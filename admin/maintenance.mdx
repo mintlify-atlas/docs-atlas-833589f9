@@ -1,0 +1,516 @@
+---
+title: Maintenance
+description: Scheduled cleanup commands and maintenance operations
+icon: screwdriver-wrench
+---
+
+## Overview
+
+The Maintenance module provides Artisan commands for cleaning up temporary files, orphaned attachments, and old import data. These commands can be scheduled via cron or triggered manually through the admin UI.
+
+<Note>
+  All maintenance commands support `--dry-run` mode to preview deletions before executing.
+</Note>
+
+## Temporary Attachments Cleanup
+
+### Command: `adjuntos:cleanup`
+
+Cleans up temporary attachments and orphaned files from the public storage disk.
+
+```php app/Console/Commands/CleanupAdjuntosTemporales.php
+class CleanupAdjuntosTemporales extends Command
+{
+    protected $signature = 'adjuntos:cleanup 
+                            {--hours=24 : Antigüedad mínima en horas} 
+                            {--dry-run : Solo mostrar cuántos se eliminarían}';
+
+    protected $description = 'Elimina adjuntos temporales (sin entrada_id) y archivos huérfanos en disco con antigüedad mayor al umbral indicado.';
+}
+```
+
+### Usage
+
+<CodeGroup>
+
+```bash Dry Run (Preview)
+php artisan adjuntos:cleanup --hours=24 --dry-run
+```
+
+```bash Execute Cleanup
+php artisan adjuntos:cleanup --hours=48
+```
+
+```bash Custom Threshold
+php artisan adjuntos:cleanup --hours=72
+```
+
+</CodeGroup>
+
+### What Gets Cleaned
+
+The command targets two types of candidates:
+
+#### 1. Database Temporals
+
+Attachments in the `adjuntos` table without an associated entry:
+
+```php app/Services/CleanupAdjuntosTemporalesService.php
+private function queryTemporalesDb(CarbonInterface $cutoff)
+{
+    return Adjunto::query()
+        ->whereNull('entrada_id')
+        ->where('created_at', '<', $cutoff);
+}
+```
+
+**Deletion criteria:**
+- `entrada_id` is `NULL` (temporary upload, never attached to an entry)
+- `created_at` is older than the specified threshold (e.g., 24 hours)
+
+#### 2. Orphaned Files
+
+Files in `storage/app/public/adjuntos/` with no corresponding database record:
+
+```php
+private function findOrphanFiles(CarbonInterface $cutoff): array
+{
+    $disk = Storage::disk('public');
+    $allAdjuntoFiles = $disk->allFiles('adjuntos');
+
+    $referenced = Adjunto::query()
+        ->whereNotNull('ruta')
+        ->pluck('ruta')
+        ->map(fn ($ruta) => $this->normalizePath($ruta))
+        ->filter()
+        ->flip();
+
+    $cutoffTimestamp = $cutoff->getTimestamp();
+    $orphans = [];
+
+    foreach ($allAdjuntoFiles as $path) {
+        $normalizedPath = $this->normalizePath($path);
+        
+        if ($referenced->has($normalizedPath)) {
+            continue; // File is referenced, skip
+        }
+
+        $lastModified = $disk->lastModified($normalizedPath);
+        
+        if ($lastModified < $cutoffTimestamp) {
+            $orphans[] = $normalizedPath;
+        }
+    }
+
+    return $orphans;
+}
+```
+
+**Deletion criteria:**
+- File exists in `adjuntos/` directory
+- No matching `ruta` in the `adjuntos` table
+- Last modified timestamp is older than the threshold
+
+### Cleanup Process
+
+<Steps>
+  <Step title="Preview Candidates">
+    The service first generates a preview of what will be deleted:
+
+    ```php
+    public function preview(int $hours): array
+    {
+        $cutoff = now()->subHours($hours);
+        $temporalesDbTotal = (int) $this->queryTemporalesDb($cutoff)->count();
+        $orphanFiles = $this->findOrphanFiles($cutoff);
+        $orphanFilesTotal = count($orphanFiles);
+        $total = $temporalesDbTotal + $orphanFilesTotal;
+
+        return [
+            'hours' => $hours,
+            'cutoff' => $cutoff->toDateTimeString(),
+            'db_temporales_total' => $temporalesDbTotal,
+            'fs_huerfanos_total' => $orphanFilesTotal,
+            'total' => (int) $total,
+            'dry_run' => true,
+        ];
+    }
+    ```
+  </Step>
+
+  <Step title="Delete Database Temporals">
+    Removes database records and their associated files:
+
+    ```php
+    $query->chunkById(100, function ($adjuntos) use (&$dbDeleted) {
+        foreach ($adjuntos as $adjunto) {
+            if ($adjunto->ruta) {
+                Storage::disk('public')->delete($adjunto->ruta);
+            }
+            $adjunto->delete();
+            $dbDeleted++;
+        }
+    });
+    ```
+  </Step>
+
+  <Step title="Delete Orphaned Files">
+    Removes files from disk that have no database record:
+
+    ```php
+    foreach ($orphanFiles as $path) {
+        if (Storage::disk('public')->delete($path)) {
+            $fsDeleted++;
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+### Command Output
+
+<CodeGroup>
+
+```bash Dry Run Output
+php artisan adjuntos:cleanup --hours=24 --dry-run
+# Se eliminarían 47 candidato(s) (DB temporales: 12, huérfanos en disco: 35) anteriores a 2024-03-13 14:30:00.
+```
+
+```bash Execution Output
+php artisan adjuntos:cleanup --hours=24
+# Eliminados 47 candidato(s) (DB temporales: 12, huérfanos en disco: 35).
+```
+
+```bash No Candidates
+php artisan adjuntos:cleanup --hours=24
+# No hay adjuntos temporales ni archivos huérfanos para limpiar.
+```
+
+</CodeGroup>
+
+## Import Files Cleanup
+
+### Command: `imports:cleanup`
+
+Cleans up old import files from `storage/app/imports/`.
+
+```php app/Console/Commands/CleanupImportFiles.php
+class CleanupImportFiles extends Command
+{
+    protected $signature = 'imports:cleanup 
+                            {--hours=24 : Antigüedad mínima en horas} 
+                            {--dry-run : Solo mostrar cuántos se eliminarían}';
+
+    protected $description = 'Elimina archivos de importación antiguos (referenciados y huérfanos) en storage/app/imports.';
+}
+```
+
+### Usage
+
+```bash Dry Run
+php artisan imports:cleanup --hours=24 --dry-run
+```
+
+```bash Execute
+php artisan imports:cleanup --hours=168  # 7 days
+```
+
+### What Gets Cleaned
+
+#### 1. Referenced Import Files
+
+Files referenced in `inv_importaciones_redes` table:
+
+```php app/Services/CleanupImportFilesService.php
+$rows = DB::table('inv_importaciones_redes')
+    ->select('id', 'fuente')
+    ->whereNotNull('fuente')
+    ->get();
+
+$importIdsByPath = [];
+foreach ($rows as $row) {
+    $path = $this->normalizePath($row->fuente);
+    if (! str_starts_with($path, 'imports/')) {
+        continue;
+    }
+    if (! isset($importIdsByPath[$path])) {
+        $importIdsByPath[$path] = [];
+    }
+    $importIdsByPath[$path][] = (int) $row->id;
+}
+```
+
+**Deletion criteria:**
+- File is referenced in `inv_importaciones_redes.fuente`
+- Last modified timestamp is older than threshold
+
+#### 2. Orphaned Import Files
+
+Files in `imports/` with no database references:
+
+```php
+if (isset($importIdsByPath[$path])) {
+    $referencedFiles[] = $path;
+    foreach ($importIdsByPath[$path] as $id) {
+        $referencedImportIds[$id] = $id;
+    }
+    continue;
+}
+
+$orphanFiles[] = $path; // Not referenced anywhere
+```
+
+### Cleanup Process
+
+<Steps>
+  <Step title="Delete Referenced Files">
+    Remove files and set `fuente` to `NULL` in import records:
+
+    ```php
+    foreach ($referencedFiles as $path) {
+        if ($disk->delete($path)) {
+            $dbFilesDeleted++;
+            foreach ($importIdsByPath[$path] ?? [] as $id) {
+                $importIdsToNull[(int) $id] = true;
+            }
+        }
+    }
+
+    $importIds = array_keys($importIdsToNull);
+    if ($importIds !== []) {
+        $importsUpdated = (int) DB::table('inv_importaciones_redes')
+            ->whereIn('id', $importIds)
+            ->update(['fuente' => null, 'updated_at' => now()]);
+    }
+    ```
+  </Step>
+
+  <Step title="Delete Orphaned Files">
+    Remove files with no database reference:
+
+    ```php
+    foreach ($orphanFiles as $path) {
+        if ($disk->delete($path)) {
+            $orphanFilesDeleted++;
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Prune Empty Directories">
+    Clean up empty import subdirectories:
+
+    ```php
+    private function pruneEmptyImportDirectories($disk): void
+    {
+        $dirs = $disk->allDirectories('imports');
+        usort($dirs, static fn (string $a, string $b): int => substr_count($b, '/') <=> substr_count($a, '/'));
+
+        foreach ($dirs as $dir) {
+            $files = $disk->files($dir);
+            $subDirs = $disk->directories($dir);
+
+            if ($files === [] && $subDirs === []) {
+                $disk->deleteDirectory($dir);
+            }
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+### Command Output
+
+```bash
+php artisan imports:cleanup --hours=168 --dry-run
+# Se eliminarían 23 archivo(s) (referenciados: 18, huérfanos: 5) anteriores a 2024-03-07 14:30:00.
+
+php artisan imports:cleanup --hours=168
+# Eliminados 23 archivo(s) (referenciados: 18, huérfanos: 5); importaciones actualizadas: 18.
+```
+
+## UI Maintenance Tools
+
+The admin UI provides interactive cleanup tools in the Configuration view:
+
+```vue resources/js/views/ConfiguracionView.vue
+<div class="space-y-3">
+  <h4>Mantenimiento</h4>
+  
+  <!-- Adjuntos Cleanup -->
+  <div class="bg-white rounded-xl p-5">
+    <p>Limpia adjuntos temporales sin entrada asociada y archivos huérfanos en disco.</p>
+    <input v-model.number="cleanupForm.hours" type="number" min="1" max="720" />
+    <button @click="runAdjuntosCleanup(true)">Simular limpieza</button>
+    <button @click="runAdjuntosCleanup(false)">Ejecutar limpieza</button>
+  </div>
+
+  <!-- Import Files Cleanup -->
+  <div class="bg-white rounded-xl p-5">
+    <p>Limpia archivos usados para importar Inventario NMS/EMS y cargas SAP-like en storage/app/imports.</p>
+    <input v-model.number="importCleanupForm.hours" type="number" min="1" max="720" />
+    <button @click="runImportFilesCleanup(true)">Simular limpieza</button>
+    <button @click="runImportFilesCleanup(false)">Ejecutar limpieza</button>
+  </div>
+</div>
+```
+
+### UI Features
+
+<AccordionGroup>
+  <Accordion title="Dry Run Preview">
+    The "Simular limpieza" button calls the service's `preview()` method to show how many files would be deleted without actually deleting them.
+
+    ```javascript
+    async function runAdjuntosCleanup(dryRun) {
+      const response = await axios.post('/api/v1/admin/mantenimiento/adjuntos-cleanup', {
+        hours: cleanupForm.hours,
+        dry_run: dryRun
+      });
+      // Display result...
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Configurable Threshold">
+    Users can set the age threshold (1-720 hours) before executing cleanup:
+
+    ```vue
+    <input 
+      v-model.number="cleanupForm.hours" 
+      type="number" 
+      min="1" 
+      max="720" 
+      class="w-full px-3 py-2" 
+    />
+    ```
+  </Accordion>
+
+  <Accordion title="Visual Feedback">
+    Status messages show success/error states and deletion counts:
+
+    ```vue
+    <p :class="cleanupStatusType === 'error' ? 'text-red-600' : 'text-emerald-600'">
+      {{ cleanupStatusMessage }}
+    </p>
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Scheduled Maintenance
+
+### Recommended Cron Schedule
+
+Add these commands to your `app/Console/Kernel.php`:
+
+```php
+protected function schedule(Schedule $schedule)
+{
+    // Clean temporary attachments older than 24 hours, daily at 2 AM
+    $schedule->command('adjuntos:cleanup --hours=24')
+             ->dailyAt('02:00')
+             ->onOneServer();
+
+    // Clean import files older than 7 days, weekly on Sunday at 3 AM
+    $schedule->command('imports:cleanup --hours=168')
+             ->weekly()
+             ->sundays()
+             ->at('03:00')
+             ->onOneServer();
+}
+```
+
+### Manual Execution
+
+```bash
+# Clean attachments older than 48 hours
+php artisan adjuntos:cleanup --hours=48
+
+# Preview import cleanup (7 days threshold)
+php artisan imports:cleanup --hours=168 --dry-run
+
+# Execute import cleanup
+php artisan imports:cleanup --hours=168
+```
+
+## Service Layer
+
+Both commands delegate logic to dedicated service classes:
+
+### CleanupAdjuntosTemporalesService
+
+```php app/Services/CleanupAdjuntosTemporalesService.php
+class CleanupAdjuntosTemporalesService
+{
+    public function preview(int $hours): array
+    public function cleanup(int $hours): array
+    private function queryTemporalesDb(CarbonInterface $cutoff)
+    private function findOrphanFiles(CarbonInterface $cutoff): array
+    private function normalizePath(?string $path): string
+}
+```
+
+### CleanupImportFilesService
+
+```php app/Services/CleanupImportFilesService.php
+class CleanupImportFilesService
+{
+    public function preview(int $hours): array
+    public function cleanup(int $hours): array
+    private function collectCandidates(CarbonInterface $cutoff): array
+    private function pruneEmptyImportDirectories($disk): void
+    private function normalizePath(?string $path): string
+}
+```
+
+## Response Format
+
+Both services return consistent response structures:
+
+```json
+{
+  "hours": 24,
+  "cutoff": "2024-03-13 14:30:00",
+  "db_temporales_total": 12,
+  "fs_huerfanos_total": 35,
+  "total": 47,
+  "deleted": 47,
+  "db_temporales_deleted": 12,
+  "fs_huerfanos_deleted": 35,
+  "dry_run": false
+}
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Always Preview First" icon="eye">
+    Use `--dry-run` to verify deletion counts before executing cleanup operations.
+  </Card>
+  <Card title="Conservative Thresholds" icon="clock">
+    Start with higher thresholds (48-72 hours) to avoid deleting actively-used temporary files.
+  </Card>
+  <Card title="Schedule Off-Peak" icon="moon">
+    Run cleanup commands during low-traffic periods (e.g., 2-4 AM).
+  </Card>
+  <Card title="Monitor Disk Usage" icon="hard-drive">
+    Track storage metrics to determine optimal cleanup frequency.
+  </Card>
+</CardGroup>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Data Cleanup" icon="broom" href="/admin/data-cleanup">
+    Remove orphaned database records
+  </Card>
+  <Card title="System Configuration" icon="gear" href="/admin/system-configuration">
+    Configure file upload limits
+  </Card>
+  <Card title="Attachments" icon="paperclip" href="/guides/managing-attachments">
+    Learn about attachment lifecycle
+  </Card>
+  <Card title="Import API" icon="upload" href="/api/inventory">
+    Inventory import endpoints
+  </Card>
+</CardGroup>

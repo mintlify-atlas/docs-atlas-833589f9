@@ -1,0 +1,514 @@
+---
+title: 'PM Matrix Admin'
+description: 'Manage preventive maintenance classifications (Admin)'
+---
+
+## Overview
+
+These endpoints allow administrators to manage the preventive maintenance (PM) classification system, including criteria, impacts, order classes, activity classes, and their valid combinations.
+
+<Warning>
+  All endpoints in this section require **administrator** role authentication.
+</Warning>
+
+## Entry Criteria Management
+
+### List Criteria
+
+```http
+GET /api/v1/admin/catalogos/criterios
+```
+
+**Authentication**: Required (role: `administrador`)
+
+Retrieve all entry criteria (including inactive ones).
+
+### Create Criterion
+
+```http
+POST /api/v1/admin/catalogos/criterios
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField body="nombre" type="string" required>
+  Criterion name
+</ParamField>
+
+<ParamField body="descripcion" type="string">
+  Criterion description
+</ParamField>
+
+<ParamField body="color" type="string" required>
+  Hex color code (e.g., #3B82F6)
+</ParamField>
+
+<ParamField body="orden" type="integer" required>
+  Display order
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+### Update Criterion
+
+```http
+PUT /api/v1/admin/catalogos/criterios/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+### Delete Criterion
+
+```http
+DELETE /api/v1/admin/catalogos/criterios/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<Warning>
+  Cannot delete criteria that are in use by existing entries.
+</Warning>
+
+## Entry Impact Management
+
+### List Impacts
+
+```http
+GET /api/v1/admin/catalogos/impactos
+```
+
+**Authentication**: Required (role: `administrador`)
+
+### Create Impact
+
+```http
+POST /api/v1/admin/catalogos/impactos
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField body="nombre" type="string" required>
+  Impact level name
+</ParamField>
+
+<ParamField body="descripcion" type="string">
+  Impact description
+</ParamField>
+
+<ParamField body="color" type="string" required>
+  Hex color code
+</ParamField>
+
+<ParamField body="orden" type="integer" required>
+  Display order
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+### Update Impact
+
+```http
+PUT /api/v1/admin/catalogos/impactos/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+### Delete Impact
+
+```http
+DELETE /api/v1/admin/catalogos/impactos/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+## PM Order Classes
+
+### List PM Orders
+
+```http
+GET /api/v1/admin/pm/ordenes
+```
+
+**Authentication**: Required (role: `administrador`)
+
+Retrieve all PM order classes with usage counts.
+
+**Response**:
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "PM01",
+      "nombre": "Orden Preventiva",
+      "descripcion": "Mantenimiento preventivo programado",
+      "activo": 1,
+      "entradas_count": 45,
+      "matriz_ordenes_count": 5
+    }
+  ]
+}
+```
+
+### Create PM Order Class
+
+```http
+POST /api/v1/admin/pm/ordenes
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField body="codigo" type="string" required>
+  Order class code (unique)
+</ParamField>
+
+<ParamField body="nombre" type="string" required>
+  Order class name
+</ParamField>
+
+<ParamField body="descripcion" type="string">
+  Order class description
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+**Example**:
+```bash
+curl -X POST "https://your-domain.com/api/v1/admin/pm/ordenes" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "codigo": "PM03",
+    "nombre": "Orden Predictiva",
+    "descripcion": "Mantenimiento basado en condición",
+    "activo": 1
+  }'
+```
+
+### Update PM Order Class
+
+```http
+PUT /api/v1/admin/pm/ordenes/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+### Delete PM Order Class
+
+```http
+DELETE /api/v1/admin/pm/ordenes/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<Warning>
+  Cannot delete if:
+  - Used in existing entries
+  - Used in PM matrix combinations
+</Warning>
+
+**Error Response**:
+```json
+{
+  "message": "No se puede eliminar: clase de orden en uso"
+}
+```
+
+## PM Activity Classes
+
+### List PM Activities
+
+```http
+GET /api/v1/admin/pm/actividades
+```
+
+**Authentication**: Required (role: `administrador`)
+
+Retrieve all PM activity classes with usage counts.
+
+### Create PM Activity Class
+
+```http
+POST /api/v1/admin/pm/actividades
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField body="codigo" type="string" required>
+  Activity class code (unique)
+</ParamField>
+
+<ParamField body="nombre" type="string" required>
+  Activity class name
+</ParamField>
+
+<ParamField body="descripcion" type="string">
+  Activity class description
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+### Update PM Activity Class
+
+```http
+PUT /api/v1/admin/pm/actividades/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+### Delete PM Activity Class
+
+```http
+DELETE /api/v1/admin/pm/actividades/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<Warning>
+  Cannot delete if:
+  - Used in existing entries
+  - Used in PM matrix combinations
+</Warning>
+
+**Error Response**:
+```json
+{
+  "message": "No se puede eliminar: clase de actividad en uso"
+}
+```
+
+## PM Matrix Management
+
+The PM matrix defines valid combinations of order classes and activity classes.
+
+### List Matrix Combinations
+
+```http
+GET /api/v1/admin/pm/matriz
+```
+
+**Authentication**: Required (role: `administrador`)
+
+Retrieve all PM matrix combinations with usage counts.
+
+**Response**:
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "pm_clase_orden_id": 1,
+      "pm_clase_actividad_id": 1,
+      "activo": 1,
+      "entradas_count": 12,
+      "claseOrden": {
+        "id": 1,
+        "codigo": "PM01",
+        "nombre": "Orden Preventiva"
+      },
+      "claseActividad": {
+        "id": 1,
+        "codigo": "ACT01",
+        "nombre": "Inspección General"
+      }
+    }
+  ]
+}
+```
+
+<ResponseField name="entradas_count" type="integer">
+  Number of entries using this combination
+</ResponseField>
+
+### Create Matrix Combination
+
+```http
+POST /api/v1/admin/pm/matriz
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<ParamField body="pm_clase_orden_id" type="integer" required>
+  PM order class ID
+</ParamField>
+
+<ParamField body="pm_clase_actividad_id" type="integer" required>
+  PM activity class ID
+</ParamField>
+
+<ParamField body="activo" type="integer" default="1">
+  Active status (0 or 1)
+</ParamField>
+
+**Example**:
+```bash
+curl -X POST "https://your-domain.com/api/v1/admin/pm/matriz" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "pm_clase_orden_id": 1,
+    "pm_clase_actividad_id": 5,
+    "activo": 1
+  }'
+```
+
+**Error Response** (duplicate combination):
+```json
+{
+  "message": "La combinacion ya existe."
+}
+```
+
+### Update Matrix Combination
+
+```http
+PUT /api/v1/admin/pm/matriz/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+You can update the combination or activate/deactivate it.
+
+**Example**:
+```bash
+curl -X PUT "https://your-domain.com/api/v1/admin/pm/matriz/1" \
+  -H "Content-Type: application/json" \
+  -H "X-XSRF-TOKEN: your-csrf-token" \
+  --cookie "laravel_session=your-session" \
+  -d '{
+    "activo": 0
+  }'
+```
+
+### Delete Matrix Combination
+
+```http
+DELETE /api/v1/admin/pm/matriz/{id}
+```
+
+**Authentication**: Required (role: `administrador`)
+
+<Warning>
+  Cannot delete if the combination is used in existing entries.
+</Warning>
+
+**Error Response**:
+```json
+{
+  "message": "No se puede eliminar: combinacion en uso"
+}
+```
+
+## Workflow Example
+
+### Setting up a new PM classification
+
+```javascript
+// 1. Create PM order class
+const orden = await fetch('/api/v1/admin/pm/ordenes', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    codigo: 'PM03',
+    nombre: 'Orden Predictiva',
+    descripcion: 'Mantenimiento basado en condición',
+    activo: 1
+  })
+}).then(r => r.json());
+
+// 2. Create PM activity class
+const actividad = await fetch('/api/v1/admin/pm/actividades', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    codigo: 'ACT05',
+    nombre: 'Análisis de Vibraciones',
+    descripcion: 'Medición y análisis de vibraciones',
+    activo: 1
+  })
+}).then(r => r.json());
+
+// 3. Create valid combination in matrix
+await fetch('/api/v1/admin/pm/matriz', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    pm_clase_orden_id: orden.data.id,
+    pm_clase_actividad_id: actividad.data.id,
+    activo: 1
+  })
+});
+
+// 4. Now users can create entries with this combination
+await fetch('/api/v1/entradas', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    titulo: 'Análisis de vibraciones en bomba',
+    cuerpo_texto: 'Se detectó aumento en vibraciones...',
+    pm_clase_orden_id: orden.data.id,
+    pm_clase_actividad_id: actividad.data.id,
+    // ... other fields
+  })
+});
+```
+
+## Best Practices
+
+### Deactivate Instead of Delete
+
+If a classification is in use, deactivate it instead of deleting:
+
+```javascript
+// Instead of DELETE, use PUT to deactivate
+await fetch('/api/v1/admin/pm/ordenes/3', {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-XSRF-TOKEN': csrfToken
+  },
+  body: JSON.stringify({
+    activo: 0
+  })
+});
+```
+
+This preserves historical data while preventing new entries from using the classification.
+
+### Validate Combinations
+
+Before creating entries, verify the PM combination exists in the matrix:
+
+```javascript
+const matriz = await fetch('/api/v1/catalogos/pm/matriz').then(r => r.json());
+const isValid = matriz.data.some(m => 
+  m.pm_clase_orden_id === ordenId && 
+  m.pm_clase_actividad_id === actividadId
+);
+
+if (!isValid) {
+  alert('Invalid PM combination');
+}
+```

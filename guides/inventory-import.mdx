@@ -1,0 +1,551 @@
+---
+title: 'Inventory Import'
+description: 'CSV import rules, field mappings, execution tracking, and reversion'
+icon: 'file-import'
+---
+
+Bitácora Operativa supports importing NMS/EMS inventory elements from CSV files using configurable rules. This guide covers creating import rules, executing imports, handling errors, and reverting imports.
+
+## Import Workflow
+
+<Steps>
+  <Step title="Create Import Rule">
+    Define how CSV files should be parsed and mapped to inventory elements.
+
+    Navigate to **Administración** → **Reglas de Importación** and click **Nueva regla**.
+  </Step>
+
+  <Step title="Configure File Format">
+    Specify CSV parsing parameters:
+
+    ```php
+    // InvImportRegla.php:11-22
+    protected $fillable = [
+        'red_id',           // Network this rule applies to
+        'nombre',           // Rule name
+        'tipo_elemento',    // 'nodo', 'enlace', 'tunel', 'servicio'
+        'tabla_destino',    // Always 'inv_elementos_redes'
+        'archivo_patron',   // Filename pattern (e.g., '*_nodos.csv')
+        'delimitador',      // Column delimiter (default: ',')
+        'usa_comillas',     // Quote handling
+        'tiene_encabezado', // Skip first row?
+        'encoding',         // File encoding (default: 'utf-8')
+        'activo',           // Enable/disable rule
+    ];
+    ```
+
+    **Example configuration**:
+    - **Red**: Red Metro
+    - **Nombre**: Importar Nodos Metro
+    - **Tipo elemento**: nodo
+    - **Patrón de archivo**: `*_nodos.dat`
+    - **Delimitador**: `|` (pipe)
+    - **Tiene encabezado**: Sí
+    - **Encoding**: ISO-8859-1
+  </Step>
+
+  <Step title="Map Fields">
+    Define mappings from CSV columns to database fields:
+
+    ```php
+    // InvImportReglaCampo.php:11-20
+    protected $fillable = [
+        'regla_id',           // Parent rule
+        'columna_fuente',     // CSV column name or index
+        'campo_destino',      // Target database field
+        'transformacion',     // Optional transform function
+        'por_defecto',        // Default value if column empty
+        'es_clave_upsert',    // Use for upsert matching?
+        'orden',              // Processing order
+        'activo',             // Enable/disable field
+    ];
+    ```
+
+    **Example field mapping**:
+
+    | Columna Fuente | Campo Destino | Transformación | Clave Upsert | Orden |
+    |----------------|---------------|----------------|--------------|-------|
+    | CODIGO_NODO    | codigo        | trim,upper     | ✓            | 10    |
+    | NOMBRE         | nombre        | trim           |              | 20    |
+    | LATITUD        | latitud       | float          |              | 30    |
+    | LONGITUD       | longitud      | float          |              | 40    |
+    | ACTIVO         | activo        | bool           |              | 50    |
+
+    <Accordion title="Available Transformations">
+      - `trim`: Remove whitespace
+      - `upper`: Convert to uppercase
+      - `lower`: Convert to lowercase
+      - `int`: Cast to integer
+      - `float`: Cast to float
+      - `bool`: Cast to boolean (1, true, yes, si → true)
+      - `json`: Parse JSON
+      - Multiple can be chained: `trim,upper`
+    </Accordion>
+  </Step>
+
+  <Step title="Execute Import">
+    Upload and process a CSV file:
+
+    **From UI** (ImportacionesReglasView.vue:111-165):
+    1. Select **Red**
+    2. Select **Regla** (filtered by network)
+    3. Upload CSV file
+    4. Click **Ejecutar Importación**
+
+    **Processing flow**:
+    ```php
+    // InvImportReglaAdminController.php:302-361
+    public function ejecutar(RunInvImportacionRequest $request, InvImportadorManualService $importador)
+    {
+        $data = $request->validated();
+        $regla = InvImportRegla::with('campos')->findOrFail($data['regla_id']);
+        
+        // Validate rule matches network
+        if ((int) $regla->red_id !== (int) $data['red_id']) {
+            return response()->json(['message' => 'La regla no corresponde...'], 422);
+        }
+        
+        // Store uploaded file
+        $archivo = $request->file('archivo');
+        $storedPath = $archivo->store('imports/manual');
+        $absolutePath = Storage::path($storedPath);
+        
+        // Create import record
+        $importacion = InvImportacionRed::create([
+            'red_id' => $data['red_id'],
+            'regla_id' => $regla->id,
+            'usuario_id' => $request->user()->id,
+            'archivo_nombre' => $archivo->getClientOriginalName(),
+            'fuente' => $storedPath,
+            'hash_archivo' => hash_file('sha256', $absolutePath),
+            'estado' => 'procesando',
+            'total_registros' => 0,
+            'procesados' => 0,
+            'creados' => 0,
+            'actualizados' => 0,
+            'marcados_baja' => 0,
+        ]);
+        
+        try {
+            // Execute import service
+            $stats = $importador->ejecutar($importacion, $regla, $absolutePath);
+            
+            // Update import record with results
+            $importacion->fill([
+                'estado' => 'completado',
+                'total_registros' => $stats['total'],
+                'procesados' => $stats['procesados'],
+                'creados' => $stats['creados'],
+                'actualizados' => $stats['actualizados'],
+                'marcados_baja' => $stats['marcados_baja'],
+            ])->save();
+            
+            return response()->json([
+                'message' => 'Importación ejecutada correctamente.',
+                'importacion' => new InvImportacionRedResource($importacion),
+                'errores' => count($stats['errores']),
+            ]);
+        } catch (\Throwable $e) {
+            $importacion->fill(['estado' => 'fallido'])->save();
+            return response()->json(['message' => 'La importación falló: ' . $e->getMessage()], 422);
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Review Results">
+    Import execution creates a record with statistics:
+
+    ```php
+    // InvImportacionRed.php:11-24
+    protected $fillable = [
+        'red_id',
+        'regla_id',
+        'usuario_id',
+        'archivo_nombre',
+        'fuente',              // Storage path
+        'hash_archivo',        // SHA-256 of file
+        'estado',              // 'procesando', 'completado', 'fallido'
+        'total_registros',     // Rows in CSV
+        'procesados',          // Rows successfully processed
+        'creados',             // New elements created
+        'actualizados',        // Existing elements updated
+        'marcados_baja',       // Elements marked inactive
+    ];
+    ```
+
+    **Import states**:
+    - **Procesando**: Import in progress
+    - **Completado**: Import finished successfully
+    - **Fallido**: Import failed due to error
+
+    **Results displayed in UI** (ImportacionesReglasView.vue:180-224):
+    - Date and time
+    - Network and rule name
+    - Filename
+    - Status badge
+    - Statistics: created/updated/marked inactive
+    - Error count (if any)
+    - Revert button (if eligible)
+  </Step>
+
+  <Step title="Handle Errors">
+    Import errors are logged for review:
+
+    ```php
+    // InvImportError.php:13-20
+    protected $fillable = [
+        'importacion_id',  // Parent import
+        'fila_numero',     // CSV row number
+        'campo',           // Field that failed
+        'valor',           // Value that caused error
+        'mensaje',         // Error description
+    ];
+    ```
+
+    **Viewing errors** (ImportacionesReglasView.vue:198-203):
+    - Click **Ver errores (N)** button
+    - Modal displays first 200 errors
+    - Shows row number, field, value, and error message
+
+    **Common errors**:
+    - Missing required field
+    - Invalid data type (e.g., text in numeric field)
+    - Foreign key violation (referenced entity doesn't exist)
+    - Unique constraint violation
+    - Transformation failure
+  </Step>
+</Steps>
+
+## Upsert Logic
+
+Imports use "upsert" (update or insert) based on key fields:
+
+```php
+// Pseudo-code for import service
+foreach ($rows as $row) {
+    // Build upsert keys from fields marked 'es_clave_upsert'
+    $keys = [];
+    foreach ($regla->campos as $campo) {
+        if ($campo->es_clave_upsert) {
+            $keys[$campo->campo_destino] = transform($row[$campo->columna_fuente], $campo->transformacion);
+        }
+    }
+    
+    // Attempt to find existing element
+    $elemento = InvElementoRed::where('red_id', $regla->red_id)
+        ->where('tipo', $regla->tipo_elemento)
+        ->where($keys)
+        ->first();
+    
+    if ($elemento) {
+        // UPDATE existing
+        $elemento->fill($mappedData);
+        $elemento->last_seen_importacion_id = $importacion->id;
+        $elemento->save();
+        $stats['actualizados']++;
+    } else {
+        // INSERT new
+        $elemento = InvElementoRed::create(array_merge($mappedData, [
+            'red_id' => $regla->red_id,
+            'tipo' => $regla->tipo_elemento,
+            'origen' => 'csv',
+            'last_seen_importacion_id' => $importacion->id,
+        ]));
+        $stats['creados']++;
+    }
+}
+```
+
+**Key field selection**:
+- Typically use business identifiers (e.g., `codigo`, `nombre`)
+- Can combine multiple fields for composite keys
+- Fields marked `es_clave_upsert = true` must uniquely identify elements
+
+## Reverting Imports
+
+Imports can be reverted if they meet specific criteria.
+
+### Reversion Eligibility
+
+```php
+// InvImportReglaAdminController.php:84-164
+public function importaciones(Request $request)
+{
+    $importaciones = InvImportacionRed::with(['red', 'regla'])
+        ->withCount('errores')
+        ->orderByDesc('created_at')
+        ->limit(100)
+        ->get();
+    
+    // Determine reversion eligibility for each import
+    foreach ($importaciones as $item) {
+        $item->setAttribute('es_revertible', false);
+        $item->setAttribute('reversion_status', 'no_disponible');
+        $item->setAttribute('reversion_candidatos', 0);
+        
+        if ($item->estado !== 'completado') continue;
+        
+        $tipo = $item->regla?->tipo_elemento;
+        if (!$tipo) continue;
+        
+        // Check if this is the latest revertible import for this network+type
+        $key = $item->red_id . '::' . $tipo;
+        $isLatestRevertible = ($latestRevertibleByKey[$key] ?? 0) === $item->id;
+        $candidatos = $this->countRevertibleElementsForImport($item, $tipo);
+        
+        $isRevertible = $isLatestRevertible && $candidatos > 0;
+        $status = $isRevertible ? 'revertible' : 
+                  ($isLatestCompleted && $candidatos === 0 ? 'revertida' : 'no_disponible');
+        
+        $item->setAttribute('es_revertible', $isRevertible);
+        $item->setAttribute('reversion_status', $status);
+        $item->setAttribute('reversion_candidatos', $candidatos);
+    }
+}
+```
+
+**Revertible criteria**:
+1. Import state is **completado**
+2. Import has created elements (creados > 0)
+3. Import is the **latest** for that network + element type
+4. Elements haven't been linked to any entries (`inv_entrada_elementos_red`)
+
+### Reversion Process
+
+```php
+// InvImportReglaAdminController.php:179-261
+public function revertir(InvImportacionRed $importacion)
+{
+    $importacion->load('regla');
+    
+    // Validate eligibility
+    if ($importacion->estado !== 'completado') {
+        return response()->json(['message' => 'Solo se puede revertir una importación completada.'], 422);
+    }
+    
+    $tipoElemento = $importacion->regla?->tipo_elemento;
+    $latestRevertibleId = $this->findLatestRevertibleImportId($importacion->red_id, $tipoElemento);
+    
+    if ((int) $latestRevertibleId !== (int) $importacion->id) {
+        return response()->json(['message' => 'Solo se puede revertir la última importación...'], 422);
+    }
+    
+    // Check for concurrent imports
+    $hasLaterProcesando = InvImportacionRed::query()
+        ->join('inv_import_reglas', ...)
+        ->where('inv_importaciones_redes.red_id', $importacion->red_id)
+        ->where('inv_import_reglas.tipo_elemento', $tipoElemento)
+        ->where('inv_importaciones_redes.estado', 'procesando')
+        ->where('inv_importaciones_redes.created_at', '>', $importacion->created_at)
+        ->exists();
+    
+    if ($hasLaterProcesando) {
+        return response()->json(['message' => 'Hay una importación más reciente en proceso...'], 422);
+    }
+    
+    // Find elements to delete
+    $candidatosQuery = $this->queryRevertibleElementsForImport($importacion, $tipoElemento);
+    $candidatosCount = (clone $candidatosQuery)->count();
+    
+    if ($candidatosCount === 0) {
+        return response()->json(['message' => 'No hay elementos creados por esta importación...'], 422);
+    }
+    
+    // Check if elements are used in entries
+    $enUsoEnEntradas = DB::table('inv_entrada_elementos_red')
+        ->whereIn('elemento_red_id', (clone $candidatosQuery)->select('id'))
+        ->exists();
+    
+    if ($enUsoEnEntradas) {
+        return response()->json([
+            'message' => 'No se puede revertir: hay elementos vinculados a entradas de bitácora.',
+        ], 422);
+    }
+    
+    // Execute deletion
+    $eliminados = 0;
+    DB::transaction(function () use ($candidatosQuery, &$eliminados) {
+        $eliminados = (clone $candidatosQuery)->delete();
+    });
+    
+    return response()->json([
+        'message' => 'Reversión completada.',
+        'eliminados' => $eliminados,
+    ]);
+}
+
+private function queryRevertibleElementsForImport($importacion, $tipoElemento)
+{
+    $windowStart = $importacion->created_at;
+    $windowEnd = $importacion->updated_at ?? $importacion->created_at;
+    
+    return InvElementoRed::query()
+        ->where('red_id', $importacion->red_id)
+        ->where('tipo', $tipoElemento)
+        ->where('origen', 'csv')
+        ->where('last_seen_importacion_id', $importacion->id)
+        ->whereBetween('created_at', [$windowStart, $windowEnd]);
+}
+```
+
+**What gets deleted**:
+- Only elements created by this specific import
+- Matches on: `red_id`, `tipo`, `origen = 'csv'`, `last_seen_importacion_id`, `created_at` window
+- Elements updated (but not created) by this import are NOT deleted
+
+## Import File Cleanup
+
+Import files (stored in `storage/app/imports/`) are cleaned up periodically:
+
+```bash
+# Command
+php artisan imports:cleanup --hours=72
+
+# Scheduled (app/Console/Kernel.php)
+$schedule->command('imports:cleanup --hours=72')
+         ->weekly()
+         ->sundays()
+         ->at('04:00');
+```
+
+**Cleanup logic**:
+- Removes files older than threshold (default 72 hours)
+- Deletes both manual imports and SAP-like import files
+- Preserves import records in database (only deletes files)
+
+## Database Schema
+
+```sql
+-- Import rules
+CREATE TABLE inv_import_reglas (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  red_id BIGINT NOT NULL,
+  nombre VARCHAR(255),
+  tipo_elemento VARCHAR(50),  -- 'nodo', 'enlace', 'tunel', 'servicio'
+  tabla_destino VARCHAR(100),
+  archivo_patron VARCHAR(255),
+  delimitador VARCHAR(5),
+  usa_comillas BOOLEAN,
+  tiene_encabezado BOOLEAN,
+  encoding VARCHAR(50),
+  activo BOOLEAN DEFAULT 1,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  FOREIGN KEY (red_id) REFERENCES inv_redes(id),
+  INDEX idx_red_tipo (red_id, tipo_elemento)
+);
+
+-- Field mappings
+CREATE TABLE inv_import_regla_campos (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  regla_id BIGINT NOT NULL,
+  columna_fuente VARCHAR(255),
+  campo_destino VARCHAR(100),
+  transformacion VARCHAR(255),
+  por_defecto TEXT,
+  es_clave_upsert BOOLEAN DEFAULT 0,
+  orden INT DEFAULT 0,
+  activo BOOLEAN DEFAULT 1,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  FOREIGN KEY (regla_id) REFERENCES inv_import_reglas(id) ON DELETE CASCADE,
+  INDEX idx_regla_orden (regla_id, orden)
+);
+
+-- Import executions
+CREATE TABLE inv_importaciones_redes (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  red_id BIGINT NOT NULL,
+  regla_id BIGINT NOT NULL,
+  usuario_id BIGINT NOT NULL,
+  archivo_nombre VARCHAR(255),
+  fuente TEXT,
+  hash_archivo VARCHAR(64),
+  estado VARCHAR(50),  -- 'procesando', 'completado', 'fallido'
+  total_registros INT DEFAULT 0,
+  procesados INT DEFAULT 0,
+  creados INT DEFAULT 0,
+  actualizados INT DEFAULT 0,
+  marcados_baja INT DEFAULT 0,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  FOREIGN KEY (red_id) REFERENCES inv_redes(id),
+  FOREIGN KEY (regla_id) REFERENCES inv_import_reglas(id),
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+  INDEX idx_estado (estado),
+  INDEX idx_created (created_at)
+);
+
+-- Import errors
+CREATE TABLE inv_import_errores (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  importacion_id BIGINT NOT NULL,
+  fila_numero INT,
+  campo VARCHAR(100),
+  valor TEXT,
+  mensaje TEXT,
+  created_at TIMESTAMP,
+  
+  FOREIGN KEY (importacion_id) REFERENCES inv_importaciones_redes(id) ON DELETE CASCADE,
+  INDEX idx_importacion_fila (importacion_id, fila_numero)
+);
+
+-- Inventory elements track import provenance
+ALTER TABLE inv_elementos_redes ADD COLUMN last_seen_importacion_id BIGINT NULL;
+ALTER TABLE inv_elementos_redes ADD COLUMN origen VARCHAR(50) DEFAULT 'manual';  -- 'csv' or 'manual'
+CREATE INDEX idx_last_seen ON inv_elementos_redes(last_seen_importacion_id);
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Rule Design">
+    - Create separate rules per element type (nodo, enlace, etc.)
+    - Use descriptive rule names: "Import Metro Nodes Daily"
+    - Test with small sample file before full import
+    - Document field transformations in rule description
+  </Accordion>
+
+  <Accordion title="Upsert Keys">
+    - Choose stable business identifiers (avoid auto-increment IDs)
+    - Use single field key if possible (e.g., `codigo`)
+    - Composite keys should be truly unique together
+    - Verify key uniqueness in source data before import
+  </Accordion>
+
+  <Accordion title="Error Handling">
+    - Review errors after each import
+    - Fix data quality issues in source systems
+    - Add validation transformations to prevent bad data
+    - Consider partial import strategy for large files
+  </Accordion>
+
+  <Accordion title="Reversion Strategy">
+    - Only revert if absolutely necessary (data loss)
+    - Check that no entries reference imported elements
+    - Revert immediately after detecting bad import
+    - Re-import correct data promptly to avoid gaps
+  </Accordion>
+
+  <Accordion title="Performance">
+    - Import during off-hours for large datasets
+    - Monitor database load during imports
+    - Batch process very large files (split if needed)
+    - Clean up old import files regularly
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Creating Entries" icon="file-pen" href="/guides/creating-entries">
+    Link imported inventory to operational entries
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Manage import cleanup schedules
+  </Card>
+</CardGroup>

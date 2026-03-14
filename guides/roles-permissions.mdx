@@ -1,0 +1,577 @@
+---
+title: 'Roles & Permissions'
+description: 'User roles, permission system, and access control patterns'
+icon: 'shield'
+---
+
+Bitácora Operativa uses [Spatie Laravel Permission](https://spatie.be/docs/laravel-permission) for role-based access control (RBAC). This guide explains the role hierarchy, permission model, and access patterns.
+
+## Role Hierarchy
+
+Three built-in roles with cascading permissions:
+
+### Administrador (Administrator)
+
+**Full system access**:
+- Create, read, update, delete all entries
+- Publish/unpublish any entry
+- Manage users, roles, and permissions
+- Configure system settings
+- Manage import rules and execute imports
+- View all dashboard widgets and analytics
+
+### Operador (Operator)
+
+**Operational workflow access**:
+- Create, read, update, delete **own** entries
+- Publish/unpublish **own** entries
+- View all published entries
+- Link inventory elements to entries
+- Upload attachments
+- View operational dashboard
+- **Cannot** manage users or system configuration
+
+### Invitado (Guest)
+
+**Read-only public access**:
+- View published entries on timeline
+- Search and filter published entries
+- View entry details (read-only)
+- **Cannot** create or modify entries
+- **Cannot** access admin features
+- Limited to public timeline if `bitacora_publica = true`
+
+## User Management
+
+Administrators manage users via the Users & Roles admin panel.
+
+### Creating Users
+
+```php
+// UserController.php:37-52
+public function store(StoreUserRequest $request)
+{
+    $data = $request->validated();
+    $roles = $data['roles'] ?? [];
+    unset($data['roles']);
+    
+    // Hash password
+    $data['password'] = Hash::make($data['password']);
+    
+    // Create user
+    $user = User::create($data);
+    
+    // Assign roles
+    if (!empty($roles)) {
+        $user->syncRoles($roles);
+    }
+    
+    return new UserResource($user->load('roles'));
+}
+```
+
+**Required fields**:
+- `nombre`: Full name
+- `correo`: Email address (unique)
+- `password`: Minimum 8 characters
+- `rpe`: Employee number (optional)
+- `rtt`: RTT identifier (optional)
+- `activo`: Active status (boolean)
+- `roles[]`: Array of role names
+
+### Updating Users
+
+```php
+// UserController.php:54-83
+public function update(UpdateUserRequest $request, User $user)
+{
+    $data = $request->validated();
+    $roles = $data['roles'] ?? null;
+    unset($data['roles']);
+    
+    // Determine target role and active status
+    $currentRoles = $user->roles->pluck('name')->toArray();
+    $targetRoles = is_array($roles) ? $roles : $currentRoles;
+    $willBeAdmin = in_array('administrador', $targetRoles, true);
+    $willBeActive = array_key_exists('activo', $data) ? (bool) $data['activo'] : (bool) $user->activo;
+    
+    // Protect last active admin
+    $isCurrentActiveAdmin = $user->hasRole('administrador') && $user->activo;
+    if ($isCurrentActiveAdmin && 
+        (!$willBeAdmin || !$willBeActive) && 
+        $this->activeAdminCountExcluding($user->id) === 0) {
+        return response()->json([
+            'message' => 'Debe existir al menos un administrador activo.'
+        ], 422);
+    }
+    
+    // Update password if provided
+    if (!empty($data['password'])) {
+        $data['password'] = Hash::make($data['password']);
+    } else {
+        unset($data['password']);
+    }
+    
+    $user->fill($data)->save();
+    
+    // Sync roles
+    if (is_array($roles)) {
+        $user->syncRoles($roles);
+    }
+    
+    return new UserResource($user->load('roles'));
+}
+```
+
+**Last admin protection**:
+- System requires at least one active administrator
+- Cannot deactivate or demote last admin
+- Cannot delete last admin
+
+### Deleting Users
+
+```php
+// UserController.php:85-104
+public function destroy(User $user)
+{
+    // Protect last active admin
+    $isAdmin = $user->hasRole('administrador') && $user->activo;
+    if ($isAdmin && $this->activeAdminCountExcluding($user->id) === 0) {
+        return response()->json([
+            'message' => 'No se puede eliminar el último administrador activo.'
+        ], 422);
+    }
+    
+    // Check for historical data
+    $enUso = EntradaBitacora::where('usuario_id', $user->id)->exists()
+        || Adjunto::where('usuario_id', $user->id)->exists()
+        || InvImportacionRed::where('usuario_id', $user->id)->exists()
+        || ConfiguracionUsuario::where('usuario_id', $user->id)->exists();
+    
+    if ($enUso) {
+        return response()->json([
+            'message' => 'No se puede eliminar porque tiene historial.'
+        ], 422);
+    }
+    
+    $user->delete();
+    return response()->noContent();
+}
+```
+
+**Deletion rules**:
+- Cannot delete users with historical data (entries, attachments, imports)
+- Cannot delete last active admin
+- Soft delete option available (set `activo = 0` instead)
+
+## Permission Checks
+
+Permissions are enforced at multiple levels:
+
+### Controller Authorization
+
+Laravel policies control access to resources:
+
+```php
+// EntradaController.php
+public function store(StoreEntradaRequest $request)
+{
+    $this->authorize('create', EntradaBitacora::class);
+    // ... create entry
+}
+
+public function update(UpdateEntradaRequest $request, EntradaBitacora $entrada)
+{
+    $this->authorize('update', $entrada);
+    // ... update entry
+}
+
+public function destroy(EntradaBitacora $entrada)
+{
+    $this->authorize('delete', $entrada);
+    // ... delete entry
+}
+
+public function publicar(EntradaBitacora $entrada)
+{
+    $this->authorize('publish', $entrada);
+    // ... publish entry
+}
+```
+
+**Policy example** (assumed implementation):
+```php
+// app/Policies/EntradaBitacoraPolicy.php
+class EntradaBitacoraPolicy
+{
+    public function create(User $user)
+    {
+        return $user->hasAnyRole(['administrador', 'operador']);
+    }
+    
+    public function update(User $user, EntradaBitacora $entrada)
+    {
+        // Admin can update any entry
+        if ($user->hasRole('administrador')) {
+            return true;
+        }
+        
+        // Operator can only update own entries
+        return $user->hasRole('operador') && 
+               $user->id === $entrada->usuario_id;
+    }
+    
+    public function delete(User $user, EntradaBitacora $entrada)
+    {
+        // Same logic as update
+        return $this->update($user, $entrada);
+    }
+    
+    public function publish(User $user, EntradaBitacora $entrada)
+    {
+        // Same logic as update
+        return $this->update($user, $entrada);
+    }
+    
+    public function view(User $user, EntradaBitacora $entrada)
+    {
+        // Published entries are public (if bitacora_publica = true)
+        if ($entrada->publicado) {
+            return true;
+        }
+        
+        // Unpublished entries: admin, operator, or owner
+        if ($user->hasRole('administrador')) {
+            return true;
+        }
+        
+        return $user->hasRole('operador') && 
+               $user->id === $entrada->usuario_id;
+    }
+}
+```
+
+### Query Scopes
+
+Data filtering based on role:
+
+```php
+// EntradaController.php:22-41
+public function index(Request $request)
+{
+    $query = EntradaBitacora::query()
+        ->with(['usuario', 'criterio', 'impacto'])
+        ->orderByDesc('fecha_inicio');
+    
+    $user = $request->user();
+    
+    // Unauthenticated users
+    if (!$user && !$this->bitacoraPublica()) {
+        return response()->json(['message' => 'Debes iniciar sesión...'], 401);
+    }
+    
+    // Public timeline: only published entries
+    if (!$user) {
+        $query->publicadas();
+    } elseif (!$user->hasAnyRole(['administrador', 'operador', 'invitado'])) {
+        $query->publicadas();
+    }
+    
+    // ... apply filters
+}
+
+// EntradaController.php:145-160
+public function gestion(Request $request)
+{
+    $user = $request->user();
+    if (!$user || !$user->hasAnyRole(['administrador', 'operador'])) {
+        return response()->json(['message' => 'No autorizado.'], 403);
+    }
+    
+    $query = EntradaBitacora::query()
+        ->with(['usuario', 'criterio', 'impacto', 'pmClaseOrden', 'pmClaseActividad'])
+        ->orderByDesc('fecha_inicio');
+    
+    // Operators only see their own entries in management view
+    if ($user->hasRole('operador') && !$user->hasRole('administrador')) {
+        $query->porUsuario($user->id);
+    } elseif ($request->filled('usuario_id')) {
+        $query->where('usuario_id', $request->input('usuario_id'));
+    }
+    
+    // ...
+}
+```
+
+### Frontend Guards
+
+```javascript
+// Vue component role checks
+import { getAuthUser } from '../auth';
+
+const user = await getAuthUser();
+const isAdmin = user.roles.some(role => role.name === 'administrador');
+const isOperator = user.roles.some(role => role.name === 'operador');
+
+if (isAdmin) {
+  // Show admin menu items
+}
+
+if (isOperator || isAdmin) {
+  // Show entry creation button
+}
+```
+
+**Role checking patterns**:
+
+```javascript
+// ConfiguracionView.vue:843-846
+const isAdmin = computed(() => roleNames.value.includes('administrador'));
+const isOperador = computed(() => roleNames.value.includes('operador'));
+const canSeeUserConfig = computed(() => isAdmin.value || isOperador.value);
+
+// Template usage
+<button v-if="isAdmin" @click="openAdminPanel">Admin Panel</button>
+<section v-if="canSeeUserConfig">User Configuration</section>
+```
+
+## Access Control Matrix
+
+| Feature | Administrador | Operador | Invitado | Unauthenticated |
+|---------|---------------|----------|----------|------------------|
+| View published entries | ✓ | ✓ | ✓ | ✓ (if public) |
+| View unpublished entries | All | Own only | ✗ | ✗ |
+| Create entries | ✓ | ✓ | ✗ | ✗ |
+| Edit entries | All | Own only | ✗ | ✗ |
+| Delete entries | All | Own only | ✗ | ✗ |
+| Publish/unpublish | All | Own only | ✗ | ✗ |
+| Upload attachments | ✓ | ✓ | ✗ | ✗ |
+| Link inventory | ✓ | ✓ | ✗ | ✗ |
+| Manage users | ✓ | ✗ | ✗ | ✗ |
+| System configuration | ✓ | ✗ | ✗ | ✗ |
+| Import rules | ✓ | ✗ | ✗ | ✗ |
+| Execute imports | ✓ | ✗ | ✗ | ✗ |
+| Revert imports | ✓ | ✗ | ✗ | ✗ |
+| View analytics | ✓ | ✓ | ✓ | ✗ |
+| User preferences | ✓ | ✓ | ✗ | ✗ |
+
+## Configuration-Based Access
+
+### Public Timeline
+
+The `bitacora_publica` system configuration controls unauthenticated access:
+
+```php
+// EntradaController.php:541-560
+private function bitacoraPublica(): bool
+{
+    $valor = ConfiguracionSistema::query()
+        ->where('clave', 'bitacora_publica')
+        ->value('valor');
+    
+    if ($valor === null) {
+        return true;  // Default: public
+    }
+    
+    if (is_bool($valor)) {
+        return $valor;
+    }
+    
+    if (is_numeric($valor)) {
+        return (int) $valor === 1;
+    }
+    
+    return in_array(mb_strtolower(trim((string) $valor)), 
+                    ['1', 'true', 'yes', 'si', 'sí'], true);
+}
+```
+
+**Setting values**:
+- `1`, `true`, `yes`, `si`, `sí` → Public timeline enabled
+- `0`, `false`, `no` → Requires authentication
+
+### System Configuration Access
+
+Non-admin users can only read certain configuration keys:
+
+```php
+// ConfiguracionSistemaController.php:12-36
+public function index()
+{
+    $query = ConfiguracionSistema::orderBy('clave');
+    $user = auth()->user();
+    
+    if (!$user || !$user->hasRole('administrador')) {
+        $publicKeys = [
+            'app_nombre',
+            'app_siglas',
+            'timezone',
+            'bitacora_publica',
+            'max_adjuntos_por_entrada',
+            'paginacion.default_per_page',
+        ];
+        $publicPrefixes = ['tema.', 'enlaces.', 'imagenes.', 'paginacion.', 'archivos.'];
+        
+        $query->where(function ($builder) use ($publicKeys, $publicPrefixes) {
+            $builder->whereIn('clave', $publicKeys);
+            foreach ($publicPrefixes as $prefix) {
+                $builder->orWhere('clave', 'like', $prefix.'%');
+            }
+        });
+    }
+    
+    return ConfiguracionSistemaResource::collection($query->get());
+}
+```
+
+## User Model Integration
+
+```php
+// User.php:1-71
+use Spatie\Permission\Traits\HasRoles;
+
+class User extends Authenticatable
+{
+    use HasApiTokens, HasFactory, Notifiable, HasRoles;
+    
+    protected $table = 'usuarios';
+    
+    protected $fillable = [
+        'nombre',
+        'correo',
+        'password',
+        'activo',
+        'rpe',
+        'rtt',
+        'estatus_actual',
+    ];
+    
+    protected $hidden = [
+        'password',
+    ];
+    
+    protected $casts = [
+        'password' => 'hashed',
+    ];
+    
+    // Relationships
+    public function configuraciones() {
+        return $this->hasMany(ConfiguracionUsuario::class, 'usuario_id');
+    }
+    
+    public function entradas() {
+        return $this->hasMany(EntradaBitacora::class, 'usuario_id');
+    }
+    
+    public function adjuntos() {
+        return $this->hasMany(Adjunto::class, 'usuario_id');
+    }
+    
+    public function importacionesRed() {
+        return $this->hasMany(InvImportacionRed::class, 'usuario_id');
+    }
+}
+```
+
+**Spatie methods available**:
+- `$user->hasRole('administrador')` → Check single role
+- `$user->hasAnyRole(['administrador', 'operador'])` → Check any of multiple roles
+- `$user->hasAllRoles(['administrador', 'operador'])` → Check all roles
+- `$user->roles` → Collection of assigned roles
+- `$user->syncRoles(['administrador'])` → Replace all roles with new set
+- `$user->assignRole('operador')` → Add role
+- `$user->removeRole('operador')` → Remove role
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Role Assignment">
+    - Assign minimum necessary role for user's responsibilities
+    - Use **Operador** for day-to-day operations staff
+    - Reserve **Administrador** for IT/system managers
+    - Create **Invitado** for stakeholders who need read-only access
+    - Regularly audit role assignments
+  </Accordion>
+
+  <Accordion title="Last Admin Protection">
+    - System enforces at least one active admin
+    - Plan admin succession before deactivating admins
+    - Use multiple admins for redundancy
+    - Document admin credentials securely
+  </Accordion>
+
+  <Accordion title="Entry Ownership">
+    - Operators can only manage their own entries
+    - Admins can manage all entries (use carefully)
+    - Consider workflow: operator creates → admin reviews/publishes
+    - Track `usuario_id` for audit trail
+  </Accordion>
+
+  <Accordion title="Public vs Private">
+    - Set `bitacora_publica = false` for internal-only systems
+    - Published entries are visible to all if public
+    - Unpublished entries are never public (even if bitacora_publica = true)
+    - Use publish workflow to control external visibility
+  </Accordion>
+
+  <Accordion title="Configuration Access">
+    - Only admins can modify system configuration
+    - Operators can read theme/attachment settings for form validation
+    - Guests cannot access configuration API
+    - Protect sensitive config (SMTP, API keys) at database level
+  </Accordion>
+</AccordionGroup>
+
+## Database Schema
+
+```sql
+-- Users table
+CREATE TABLE usuarios (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  nombre VARCHAR(255) NOT NULL,
+  correo VARCHAR(255) UNIQUE NOT NULL,
+  password VARCHAR(255) NOT NULL,
+  activo BOOLEAN DEFAULT 1,
+  rpe VARCHAR(50),
+  rtt VARCHAR(50),
+  estatus_actual VARCHAR(100),
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  INDEX idx_activo (activo),
+  INDEX idx_correo (correo)
+);
+
+-- Spatie roles (created by migration)
+CREATE TABLE roles (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(255) NOT NULL,
+  guard_name VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP,
+  updated_at TIMESTAMP,
+  
+  UNIQUE KEY unique_name_guard (name, guard_name)
+);
+
+-- Spatie role assignments
+CREATE TABLE model_has_roles (
+  role_id BIGINT NOT NULL,
+  model_type VARCHAR(255) NOT NULL,
+  model_id BIGINT NOT NULL,
+  
+  FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE,
+  PRIMARY KEY (role_id, model_id, model_type),
+  INDEX idx_model (model_id, model_type)
+);
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Creating Entries" icon="file-pen" href="/guides/creating-entries">
+    Understand entry ownership and publish workflow
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    Manage system-wide and user-specific settings
+  </Card>
+</CardGroup>

@@ -1,0 +1,599 @@
+---
+title: 'PM Matrix'
+description: 'Plant Maintenance matrix for classifying work orders and activities'
+---
+
+## Overview
+
+The PM (Plant Maintenance) Matrix system provides a classification framework for operational log entries based on work order types and activity types. It ensures only valid combinations are used.
+
+<CardGroup cols={2}>
+  <Card title="Work Order Classes" icon="clipboard-list">
+    Define types of work orders (corrective, preventive, etc.)
+  </Card>
+  <Card title="Activity Classes" icon="list-check">
+    Define types of activities performed
+  </Card>
+  <Card title="Matrix Validation" icon="grid">
+    Configure valid order-activity combinations
+  </Card>
+  <Card title="Entry Classification" icon="tag">
+    Classify operational entries with PM codes
+  </Card>
+</CardGroup>
+
+## Work Order Classes (PmClaseOrden)
+
+Work order classes categorize the type of maintenance or operational work:
+
+```php
+// From app/Models/PmClaseOrden.php
+protected $fillable = [
+    'nombre',          // Class name (e.g., "Preventive", "Corrective")
+    'descripcion',     // Detailed description
+    'activo',          // Active flag
+];
+```
+
+### Database Schema
+
+```sql
+-- From database/migrations/006_create_pm_tables.php
+CREATE TABLE pm_clase_orden (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    nombre VARCHAR(120) UNIQUE,
+    descripcion VARCHAR(255),
+    activo TINYINT DEFAULT 1,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_activo (activo)
+);
+```
+
+### Example Work Order Classes
+
+```json
+[
+  {
+    "nombre": "Mantenimiento Preventivo",
+    "descripcion": "Mantenimiento planificado y programado"
+  },
+  {
+    "nombre": "Mantenimiento Correctivo",
+    "descripcion": "Reparación de fallas y averías"
+  },
+  {
+    "nombre": "Mantenimiento Predictivo",
+    "descripcion": "Basado en análisis de condiciones"
+  },
+  {
+    "nombre": "Mejora",
+    "descripcion": "Mejoras y actualizaciones"
+  },
+  {
+    "nombre": "Instalación",
+    "descripcion": "Instalación de nuevos equipos"
+  },
+  {
+    "nombre": "Retiro",
+    "descripcion": "Retiro y desmantelamiento"
+  }
+]
+```
+
+### Relationships
+
+```php
+// From app/Models/PmClaseOrden.php
+public function matrizOrdenes()
+{
+    return $this->hasMany(PmMatrizOrdenActividad::class, 'pm_clase_orden_id');
+}
+
+public function entradas()
+{
+    return $this->hasMany(EntradaBitacora::class, 'pm_clase_orden_id');
+}
+```
+
+## Activity Classes (PmClaseActividad)
+
+Activity classes specify the nature of work performed:
+
+```php
+// From app/Models/PmClaseActividad.php
+protected $fillable = [
+    'nombre',          // Activity name
+    'descripcion',     // Detailed description
+    'activo',          // Active flag
+];
+```
+
+### Database Schema
+
+```sql
+CREATE TABLE pm_clase_actividad (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    nombre VARCHAR(120) UNIQUE,
+    descripcion VARCHAR(255),
+    activo TINYINT DEFAULT 1,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_activo (activo)
+);
+```
+
+### Example Activity Classes
+
+```json
+[
+  {
+    "nombre": "Inspección",
+    "descripcion": "Revisión visual y mediciones"
+  },
+  {
+    "nombre": "Limpieza",
+    "descripcion": "Limpieza de equipos y áreas"
+  },
+  {
+    "nombre": "Lubricación",
+    "descripcion": "Aplicación de lubricantes"
+  },
+  {
+    "nombre": "Ajuste",
+    "descripcion": "Ajustes y calibraciones"
+  },
+  {
+    "nombre": "Reemplazo",
+    "descripcion": "Sustitución de componentes"
+  },
+  {
+    "nombre": "Reparación",
+    "descripcion": "Reparación de fallas"
+  },
+  {
+    "nombre": "Pruebas",
+    "descripcion": "Pruebas de funcionamiento"
+  },
+  {
+    "nombre": "Configuración",
+    "descripcion": "Configuración de parámetros"
+  }
+]
+```
+
+### Relationships
+
+```php
+public function matrizActividades()
+{
+    return $this->hasMany(PmMatrizOrdenActividad::class, 'pm_clase_actividad_id');
+}
+
+public function entradas()
+{
+    return $this->hasMany(EntradaBitacora::class, 'pm_clase_actividad_id');
+}
+```
+
+## Matrix Configuration (PmMatrizOrdenActividad)
+
+The matrix defines valid combinations of work orders and activities:
+
+```php
+// From app/Models/PmMatrizOrdenActividad.php
+protected $fillable = [
+    'pm_clase_orden_id',      // Work order class ID
+    'pm_clase_actividad_id',  // Activity class ID
+    'activo',                 // Combination enabled
+];
+```
+
+### Database Schema
+
+```sql
+CREATE TABLE pm_matriz_orden_actividad (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    pm_clase_orden_id BIGINT UNSIGNED,
+    pm_clase_actividad_id BIGINT UNSIGNED,
+    activo TINYINT DEFAULT 1,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    UNIQUE KEY unique_combination (pm_clase_orden_id, pm_clase_actividad_id),
+    INDEX idx_activo (activo),
+    
+    FOREIGN KEY (pm_clase_orden_id) 
+        REFERENCES pm_clase_orden(id) 
+        ON DELETE CASCADE,
+    FOREIGN KEY (pm_clase_actividad_id) 
+        REFERENCES pm_clase_actividad(id) 
+        ON DELETE CASCADE
+);
+```
+
+<Info>
+The unique constraint ensures each order-activity combination can only exist once in the matrix.
+</Info>
+
+### Relationships
+
+```php
+public function claseOrden()
+{
+    return $this->belongsTo(PmClaseOrden::class, 'pm_clase_orden_id');
+}
+
+public function claseActividad()
+{
+    return $this->belongsTo(PmClaseActividad::class, 'pm_clase_actividad_id');
+}
+```
+
+## Matrix Validation
+
+The system validates that entries only use valid PM combinations:
+
+```php
+// From app/Http/Controllers/Api/EntradaController.php:472
+private function pmCombinacionValida(?int $ordenId, ?int $actividadId): bool
+{
+    // Both null = valid (no PM classification)
+    if (!$ordenId && !$actividadId) {
+        return true;
+    }
+
+    // One null, one set = invalid (must have both or neither)
+    if (!$ordenId || !$actividadId) {
+        return false;
+    }
+
+    // Check if combination exists in matrix
+    return PmMatrizOrdenActividad::where('pm_clase_orden_id', $ordenId)
+        ->where('pm_clase_actividad_id', $actividadId)
+        ->exists();
+}
+```
+
+### Validation Rules
+
+1. **Both null**: Valid (entry has no PM classification)
+2. **One null, one set**: Invalid (must specify both or neither)
+3. **Both set**: Valid only if combination exists in matrix
+
+### Usage in Entry Creation
+
+```php
+// From EntradaController.php:336
+public function store(StoreEntradaRequest $request)
+{
+    $this->authorize('create', EntradaBitacora::class);
+
+    $data = $request->validated();
+
+    if (!$this->pmCombinacionValida($data['pm_clase_orden_id'] ?? null, 
+                                     $data['pm_clase_actividad_id'] ?? null)) {
+        return response()->json(['message' => 'Combinacion PM invalida'], 422);
+    }
+
+    return DB::transaction(function() use ($request, $data) {
+        $entrada = EntradaBitacora::create(array_merge($data, [
+            'usuario_id' => $request->user()->id,
+        ]));
+        // ...
+    });
+}
+```
+
+## Example Matrix Configuration
+
+### Preventive Maintenance
+
+```php
+$preventivo = PmClaseOrden::where('nombre', 'Mantenimiento Preventivo')->first();
+
+// Valid activities for preventive maintenance
+$validActivities = [
+    'Inspección',
+    'Limpieza',
+    'Lubricación',
+    'Ajuste',
+    'Pruebas',
+];
+
+foreach ($validActivities as $activityName) {
+    $activity = PmClaseActividad::where('nombre', $activityName)->first();
+    
+    PmMatrizOrdenActividad::create([
+        'pm_clase_orden_id' => $preventivo->id,
+        'pm_clase_actividad_id' => $activity->id,
+        'activo' => true,
+    ]);
+}
+```
+
+### Corrective Maintenance
+
+```php
+$correctivo = PmClaseOrden::where('nombre', 'Mantenimiento Correctivo')->first();
+
+// Valid activities for corrective maintenance
+$validActivities = [
+    'Inspección',
+    'Reemplazo',
+    'Reparación',
+    'Ajuste',
+    'Pruebas',
+];
+
+foreach ($validActivities as $activityName) {
+    $activity = PmClaseActividad::where('nombre', $activityName)->first();
+    
+    PmMatrizOrdenActividad::create([
+        'pm_clase_orden_id' => $correctivo->id,
+        'pm_clase_actividad_id' => $activity->id,
+        'activo' => true,
+    ]);
+}
+```
+
+## Querying the Matrix
+
+### Get Valid Activities for an Order Type
+
+```php
+$ordenId = 1; // Mantenimiento Preventivo
+
+$validActivities = PmClaseActividad::whereHas('matrizActividades', function($q) use ($ordenId) {
+    $q->where('pm_clase_orden_id', $ordenId)
+      ->where('activo', 1);
+})
+->where('activo', 1)
+->get();
+```
+
+### Get Valid Orders for an Activity Type
+
+```php
+$actividadId = 3; // Lubricación
+
+$validOrders = PmClaseOrden::whereHas('matrizOrdenes', function($q) use ($actividadId) {
+    $q->where('pm_clase_actividad_id', $actividadId)
+      ->where('activo', 1);
+})
+->where('activo', 1)
+->get();
+```
+
+### Check if Combination is Valid
+
+```php
+function isCombinationValid(int $ordenId, int $actividadId): bool
+{
+    return PmMatrizOrdenActividad::where('pm_clase_orden_id', $ordenId)
+        ->where('pm_clase_actividad_id', $actividadId)
+        ->where('activo', 1)
+        ->exists();
+}
+```
+
+## Frontend Integration
+
+### Dynamic Activity Dropdown
+
+```vue
+<template>
+  <div>
+    <select v-model="selectedOrden" @change="onOrdenChange">
+      <option :value="null">-- Select Order Type --</option>
+      <option v-for="orden in ordenes" :key="orden.id" :value="orden.id">
+        {{ orden.nombre }}
+      </option>
+    </select>
+    
+    <select v-model="selectedActividad" :disabled="!selectedOrden">
+      <option :value="null">-- Select Activity --</option>
+      <option v-for="actividad in validActividades" :key="actividad.id" :value="actividad.id">
+        {{ actividad.nombre }}
+      </option>
+    </select>
+  </div>
+</template>
+
+<script>
+export default {
+  data() {
+    return {
+      ordenes: [],
+      actividades: [],
+      selectedOrden: null,
+      selectedActividad: null,
+      validActividades: []
+    }
+  },
+  methods: {
+    async onOrdenChange() {
+      if (!this.selectedOrden) {
+        this.validActividades = [];
+        this.selectedActividad = null;
+        return;
+      }
+      
+      // Fetch valid activities for selected order
+      const response = await fetch(
+        `/api/pm-matriz/actividades-validas?orden_id=${this.selectedOrden}`
+      );
+      this.validActividades = await response.json();
+      
+      // Reset activity if current selection is invalid
+      if (this.selectedActividad) {
+        const isValid = this.validActividades.some(
+          a => a.id === this.selectedActividad
+        );
+        if (!isValid) {
+          this.selectedActividad = null;
+        }
+      }
+    }
+  }
+}
+</script>
+```
+
+## Managing the Matrix
+
+### Add Combination
+
+```php
+PmMatrizOrdenActividad::create([
+    'pm_clase_orden_id' => $ordenId,
+    'pm_clase_actividad_id' => $actividadId,
+    'activo' => true,
+]);
+```
+
+### Remove Combination
+
+```php
+$matriz = PmMatrizOrdenActividad::where('pm_clase_orden_id', $ordenId)
+    ->where('pm_clase_actividad_id', $actividadId)
+    ->first();
+    
+$matriz->delete();
+```
+
+### Deactivate Combination
+
+```php
+$matriz = PmMatrizOrdenActividad::where('pm_clase_orden_id', $ordenId)
+    ->where('pm_clase_actividad_id', $actividadId)
+    ->first();
+    
+$matriz->activo = false;
+$matriz->save();
+```
+
+<Warning>
+Deactivating a matrix combination does not affect existing entries, only prevents new entries from using that combination.
+</Warning>
+
+## Statistics and Reporting
+
+### Count Entries by Order Type
+
+```php
+$stats = PmClaseOrden::withCount('entradas')
+    ->where('activo', 1)
+    ->get();
+
+foreach ($stats as $orden) {
+    echo "{$orden->nombre}: {$orden->entradas_count} entries\n";
+}
+```
+
+### Count Entries by Activity Type
+
+```php
+$stats = PmClaseActividad::withCount('entradas')
+    ->where('activo', 1)
+    ->get();
+
+foreach ($stats as $actividad) {
+    echo "{$actividad->nombre}: {$actividad->entradas_count} entries\n";
+}
+```
+
+### Most Common Combinations
+
+```php
+$stats = DB::table('entradas_bitacora')
+    ->select('pm_clase_orden_id', 'pm_clase_actividad_id')
+    ->selectRaw('COUNT(*) as total')
+    ->whereNotNull('pm_clase_orden_id')
+    ->whereNotNull('pm_clase_actividad_id')
+    ->groupBy('pm_clase_orden_id', 'pm_clase_actividad_id')
+    ->orderByDesc('total')
+    ->limit(10)
+    ->get();
+
+// Load class names
+foreach ($stats as $stat) {
+    $orden = PmClaseOrden::find($stat->pm_clase_orden_id);
+    $actividad = PmClaseActividad::find($stat->pm_clase_actividad_id);
+    echo "{$orden->nombre} + {$actividad->nombre}: {$stat->total}\n";
+}
+```
+
+## Seeding Data
+
+The system includes seeders for initial PM matrix setup:
+
+```php
+// From database/seeders/PmLikeSeeder.php
+public function run()
+{
+    // Create work order classes
+    $ordenes = [
+        ['nombre' => 'Mantenimiento Preventivo', 'descripcion' => '...'],
+        ['nombre' => 'Mantenimiento Correctivo', 'descripcion' => '...'],
+        // ...
+    ];
+    
+    foreach ($ordenes as $orden) {
+        PmClaseOrden::create($orden);
+    }
+    
+    // Create activity classes
+    $actividades = [
+        ['nombre' => 'Inspección', 'descripcion' => '...'],
+        ['nombre' => 'Limpieza', 'descripcion' => '...'],
+        // ...
+    ];
+    
+    foreach ($actividades as $actividad) {
+        PmClaseActividad::create($actividad);
+    }
+    
+    // Configure matrix combinations
+    // ...
+}
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Plan Matrix Carefully">
+    Design your matrix based on actual business processes. Not all order-activity combinations make sense in practice.
+  </Accordion>
+  
+  <Accordion title="Keep Classes Active">
+    Instead of deleting classes, deactivate them. This preserves historical data while preventing new usage.
+  </Accordion>
+  
+  <Accordion title="Document Combinations">
+    Use the description fields to explain when each order type and activity should be used.
+  </Accordion>
+  
+  <Accordion title="Review Usage">
+    Periodically review which combinations are actually being used and adjust the matrix accordingly.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Operational Log" icon="book" href="/features/operational-log">
+    Use PM classification in entries
+  </Card>
+  <Card title="Catalog Management" icon="table-cells" href="/admin/catalog-management">
+    Configure matrix combinations
+  </Card>
+  <Card title="Creating Entries" icon="pen" href="/guides/creating-entries">
+    Use PM classification in entries
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/pm-matrix">
+    View PM matrix API
+  </Card>
+</CardGroup>

@@ -1,0 +1,507 @@
+---
+title: Catalog Management
+description: Manage operational catalogs, PM classifications, and external systems
+icon: list-check
+---
+
+## Overview
+
+Catalog Management provides CRUD operations for managing classification catalogs used throughout the logbook system. These catalogs standardize entry classification, impact levels, and PM-like workflow associations.
+
+<Note>
+  All catalog endpoints require administrator role and are accessible under `/api/v1/admin/*`
+</Note>
+
+## Operational Catalogs
+
+Operational catalogs classify logbook entries by criteria and impact level.
+
+### Entry Criteria (CatEntradaCriterio)
+
+Defines thematic classification criteria for logbook entries.
+
+```php app/Models/CatEntradaCriterio.php
+class CatEntradaCriterio extends Model
+{
+    protected $table = 'cat_entrada_criterio';
+
+    protected $fillable = [
+        'codigo',
+        'nombre',
+        'descripcion',
+        'orden',
+        'activo',
+    ];
+
+    protected $casts = [
+        'activo' => 'boolean',
+    ];
+
+    public function entradas()
+    {
+        return $this->hasMany(EntradaBitacora::class, 'entrada_criterio_id');
+    }
+}
+```
+
+#### API Endpoints
+
+<CodeGroup>
+
+```bash List All Criteria
+GET /api/v1/admin/catalogo/entrada-criterio
+```
+
+```bash Create Criterion
+POST /api/v1/admin/catalogo/entrada-criterio
+Content-Type: application/json
+
+{
+  "codigo": "MANT",
+  "nombre": "Mantenimiento Preventivo",
+  "descripcion": "Actividades de mantenimiento programado",
+  "orden": 10,
+  "activo": true
+}
+```
+
+```bash Update Criterion
+PUT /api/v1/admin/catalogo/entrada-criterio/{id}
+Content-Type: application/json
+
+{
+  "nombre": "Mantenimiento Preventivo y Correctivo",
+  "activo": false
+}
+```
+
+```bash Delete Criterion
+DELETE /api/v1/admin/catalogo/entrada-criterio/{id}
+```
+
+</CodeGroup>
+
+**Controller Logic:**
+
+```php app/Http/Controllers/Api/Admin/CatEntradaCriterioController.php
+public function index()
+{
+    return CatEntradaCriterioResource::collection(
+        CatEntradaCriterio::withCount(['entradas'])
+            ->orderBy('orden')
+            ->get()
+    );
+}
+
+public function destroy(CatEntradaCriterio $criterio)
+{
+    $enUso = EntradaBitacora::where('entrada_criterio_id', $criterio->id)->exists();
+
+    if ($enUso) {
+        return response()->json(['message' => 'No se puede eliminar: criterio en uso'], 422);
+    }
+
+    $criterio->delete();
+    return response()->noContent();
+}
+```
+
+<Warning>
+  Cannot delete criteria currently referenced by logbook entries
+</Warning>
+
+### Entry Impact (CatEntradaImpacto)
+
+Defines impact severity levels for logbook entries.
+
+```php app/Models/CatEntradaImpacto.php
+class CatEntradaImpacto extends Model
+{
+    protected $table = 'cat_entrada_impacto';
+
+    protected $fillable = [
+        'codigo',
+        'nombre',
+        'descripcion',
+        'severidad',  // Numeric severity level
+        'orden',
+        'activo',
+    ];
+
+    protected $casts = [
+        'activo' => 'boolean',
+    ];
+}
+```
+
+#### Protected Impact Records
+
+Certain impact levels are **protected** and cannot be edited or deleted:
+
+```php app/Http/Controllers/Api/Admin/CatEntradaImpactoController.php
+private function esImpactoProtegido(CatEntradaImpacto $impacto): bool
+{
+    $nombre = mb_strtolower((string) $impacto->nombre);
+
+    return $impacto->codigo === 'ninguno'
+        || $impacto->severidad === 0
+        || str_contains($nombre, 'sin impacto');
+}
+```
+
+<Info>
+  Impact records with `codigo='ninguno'`, `severidad=0`, or names containing "sin impacto" are system-protected and cannot be modified.
+</Info>
+
+#### API Endpoints
+
+```bash List All Impact Levels
+GET /api/v1/admin/catalogo/entrada-impacto
+```
+
+**Response:**
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "ninguno",
+      "nombre": "Sin impacto",
+      "descripcion": "No afecta operaciones",
+      "severidad": 0,
+      "orden": 1,
+      "activo": true,
+      "entradas_count": 245
+    },
+    {
+      "id": 2,
+      "codigo": "BAJO",
+      "nombre": "Impacto Bajo",
+      "severidad": 1,
+      "orden": 2,
+      "activo": true,
+      "entradas_count": 89
+    }
+  ]
+}
+```
+
+## PM Catalogs
+
+PM (Preventive Maintenance) catalogs manage work order classifications and their valid activity combinations.
+
+### PM Work Order Classes (PmClaseOrden)
+
+Defines types of PM work orders.
+
+```php app/Models/PmClaseOrden.php
+class PmClaseOrden extends Model
+{
+    protected $table = 'pm_clase_orden';
+
+    protected $fillable = [
+        'nombre',
+        'descripcion',
+        'activo',
+    ];
+
+    public function matrizOrdenes()
+    {
+        return $this->hasMany(PmMatrizOrdenActividad::class, 'pm_clase_orden_id');
+    }
+
+    public function entradas()
+    {
+        return $this->hasMany(EntradaBitacora::class, 'pm_clase_orden_id');
+    }
+}
+```
+
+#### API Endpoints
+
+```bash
+GET /api/v1/admin/catalogo/pm-clase-orden
+POST /api/v1/admin/catalogo/pm-clase-orden
+PUT /api/v1/admin/catalogo/pm-clase-orden/{id}
+DELETE /api/v1/admin/catalogo/pm-clase-orden/{id}
+```
+
+**Delete Protection:**
+
+```php
+public function destroy(PmClaseOrden $orden)
+{
+    $enUso = EntradaBitacora::where('pm_clase_orden_id', $orden->id)->exists()
+        || PmMatrizOrdenActividad::where('pm_clase_orden_id', $orden->id)->exists();
+
+    if ($enUso) {
+        return response()->json(['message' => 'No se puede eliminar: clase de orden en uso'], 422);
+    }
+
+    $orden->delete();
+    return response()->noContent();
+}
+```
+
+### PM Activity Classes (PmClaseActividad)
+
+Defines types of PM activities.
+
+```php app/Models/PmClaseActividad.php
+class PmClaseActividad extends Model
+{
+    protected $table = 'pm_clase_actividad';
+
+    protected $fillable = [
+        'nombre',
+        'descripcion',
+        'activo',
+    ];
+}
+```
+
+**Endpoints:**
+
+```bash
+GET /api/v1/admin/catalogo/pm-clase-actividad
+POST /api/v1/admin/catalogo/pm-clase-actividad
+PUT /api/v1/admin/catalogo/pm-clase-actividad/{id}
+DELETE /api/v1/admin/catalogo/pm-clase-actividad/{id}
+```
+
+### PM Order-Activity Matrix (PmMatrizOrdenActividad)
+
+Defines valid combinations of PM work orders and activities.
+
+```php app/Models/PmMatrizOrdenActividad.php
+class PmMatrizOrdenActividad extends Model
+{
+    protected $table = 'pm_matriz_orden_actividad';
+
+    protected $fillable = [
+        'pm_clase_orden_id',
+        'pm_clase_actividad_id',
+        'activo',
+    ];
+
+    public function claseOrden()
+    {
+        return $this->belongsTo(PmClaseOrden::class, 'pm_clase_orden_id');
+    }
+
+    public function claseActividad()
+    {
+        return $this->belongsTo(PmClaseActividad::class, 'pm_clase_actividad_id');
+    }
+}
+```
+
+#### Unique Combination Constraint
+
+```php app/Http/Controllers/Api/Admin/PmMatrizOrdenActividadController.php
+public function store(StorePmMatrizOrdenActividadRequest $request)
+{
+    $data = $request->validated();
+
+    $exists = PmMatrizOrdenActividad::where('pm_clase_orden_id', $data['pm_clase_orden_id'])
+        ->where('pm_clase_actividad_id', $data['pm_clase_actividad_id'])
+        ->exists();
+
+    if ($exists) {
+        return response()->json(['message' => 'La combinacion ya existe.'], 422);
+    }
+
+    return new PmMatrizOrdenActividadResource(PmMatrizOrdenActividad::create($data));
+}
+```
+
+**API Endpoints:**
+
+```bash
+GET /api/v1/admin/catalogo/pm-matriz
+POST /api/v1/admin/catalogo/pm-matriz
+PUT /api/v1/admin/catalogo/pm-matriz/{id}
+DELETE /api/v1/admin/catalogo/pm-matriz/{id}
+```
+
+<Warning>
+  Each order-activity combination must be unique. Duplicate pairs will be rejected.
+</Warning>
+
+## External Systems (SistemaExterno)
+
+Manages external system integrations and reference pattern validation.
+
+```php app/Models/SistemaExterno.php
+class SistemaExterno extends Model
+{
+    protected $table = 'sistemas_externos';
+
+    protected $fillable = [
+        'codigo',
+        'nombre',
+        'patron_regex',  // Regex pattern for validating references
+        'activo',
+    ];
+
+    protected $casts = [
+        'activo' => 'boolean',
+    ];
+
+    public function referenciasExternas()
+    {
+        return $this->hasMany(ReferenciaExterna::class, 'sistema_externo_id');
+    }
+}
+```
+
+### API Endpoints
+
+<CodeGroup>
+
+```bash List External Systems
+GET /api/v1/admin/catalogo/sistemas-externos
+```
+
+```bash Create External System
+POST /api/v1/admin/catalogo/sistemas-externos
+Content-Type: application/json
+
+{
+  "codigo": "JIRA",
+  "nombre": "Jira Service Desk",
+  "patron_regex": "^[A-Z]+-[0-9]+$",
+  "activo": true
+}
+```
+
+```bash Update External System
+PUT /api/v1/admin/catalogo/sistemas-externos/{id}
+```
+
+```bash Delete External System
+DELETE /api/v1/admin/catalogo/sistemas-externos/{id}
+```
+
+</CodeGroup>
+
+**Controller Logic:**
+
+```php app/Http/Controllers/Api/Admin/SistemaExternoAdminController.php
+public function index()
+{
+    return SistemaExternoResource::collection(
+        SistemaExterno::withCount('referenciasExternas')
+            ->orderBy('codigo')
+            ->get()
+    );
+}
+
+public function destroy(SistemaExterno $sistema)
+{
+    $enUso = ReferenciaExterna::where('sistema_externo_id', $sistema->id)->exists();
+
+    if ($enUso) {
+        return response()->json(['message' => 'No se puede eliminar: sistema en uso'], 422);
+    }
+
+    $sistema->delete();
+    return response()->noContent();
+}
+```
+
+<Info>
+  `patron_regex` validates external reference formats when creating logbook entries with external system links.
+</Info>
+
+## Common CRUD Patterns
+
+All catalog controllers follow consistent patterns:
+
+### Index with Usage Count
+
+```php
+public function index()
+{
+    return Resource::collection(
+        Model::withCount(['relationName'])
+            ->orderBy('orden') // or 'codigo' or 'nombre'
+            ->get()
+    );
+}
+```
+
+### Store with Validation
+
+```php
+public function store(StoreRequest $request)
+{
+    return new Resource(Model::create($request->validated()));
+}
+```
+
+### Update with Validation
+
+```php
+public function update(UpdateRequest $request, Model $model)
+{
+    $model->fill($request->validated())->save();
+    return new Resource($model->refresh());
+}
+```
+
+### Delete with Usage Check
+
+```php
+public function destroy(Model $model)
+{
+    $enUso = RelatedModel::where('foreign_key', $model->id)->exists();
+
+    if ($enUso) {
+        return response()->json(['message' => 'No se puede eliminar: registro en uso'], 422);
+    }
+
+    $model->delete();
+    return response()->noContent();
+}
+```
+
+## Response Format
+
+All catalog endpoints return standardized resource collections:
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "CODE",
+      "nombre": "Name",
+      "descripcion": "Description",
+      "orden": 10,
+      "activo": true,
+      "entradas_count": 42,
+      "created_at": "2024-01-15T10:30:00Z",
+      "updated_at": "2024-02-01T14:22:00Z"
+    }
+  ]
+}
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="System Configuration" icon="gear" href="/admin/system-configuration">
+    Manage system-wide settings
+  </Card>
+  <Card title="Data Cleanup" icon="broom" href="/admin/data-cleanup">
+    Remove orphaned catalog references
+  </Card>
+  <Card title="Entry API" icon="book" href="/api/entries">
+    Create entries using catalogs
+  </Card>
+  <Card title="External References" icon="link" href="/features/external-references">
+    Link entries to external systems
+  </Card>
+</CardGroup>

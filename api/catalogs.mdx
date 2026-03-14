@@ -1,0 +1,355 @@
+---
+title: 'Catalogs'
+description: 'Retrieve system catalogs and classifications'
+---
+
+## Overview
+
+Catalog endpoints provide access to classification data used throughout the system. All catalog endpoints are **public** (no authentication required) and return only active items.
+
+## Get Entry Criteria
+
+```http
+GET /api/v1/catalogos/criterios
+```
+
+Retrieve all active entry criteria (classification types for operational entries).
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/catalogos/criterios"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "nombre": "Mantenimiento Preventivo",
+      "descripcion": "Actividades de mantenimiento programadas",
+      "color": "#3B82F6",
+      "orden": 1,
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "nombre": "Incidente",
+      "descripcion": "Eventos no planificados que causan interrupción",
+      "color": "#EF4444",
+      "orden": 2,
+      "activo": 1
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Criterion ID
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Criterion name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Criterion description
+</ResponseField>
+
+<ResponseField name="color" type="string">
+  Hex color code for UI display
+</ResponseField>
+
+<ResponseField name="orden" type="integer">
+  Display order
+</ResponseField>
+
+<ResponseField name="activo" type="integer">
+  Active status (1 = active)
+</ResponseField>
+
+## Get Entry Impacts
+
+```http
+GET /api/v1/catalogos/impactos
+```
+
+Retrieve all active entry impact levels.
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/catalogos/impactos"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "nombre": "Crítico",
+      "descripcion": "Afectación severa a servicios principales",
+      "color": "#DC2626",
+      "orden": 1,
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "nombre": "Alto",
+      "descripcion": "Afectación importante a servicios",
+      "color": "#F59E0B",
+      "orden": 2,
+      "activo": 1
+    },
+    {
+      "id": 3,
+      "nombre": "Medio",
+      "descripcion": "Afectación moderada",
+      "color": "#10B981",
+      "orden": 3,
+      "activo": 1
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Impact ID
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Impact level name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Impact level description
+</ResponseField>
+
+<ResponseField name="color" type="string">
+  Hex color code for UI display
+</ResponseField>
+
+<ResponseField name="orden" type="integer">
+  Display order
+</ResponseField>
+
+## Get PM Order Classes
+
+```http
+GET /api/v1/catalogos/pm/ordenes
+```
+
+Retrieve all active preventive maintenance order classes.
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/catalogos/pm/ordenes"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "PM01",
+      "nombre": "Orden Preventiva",
+      "descripcion": "Mantenimiento preventivo programado",
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "codigo": "PM02",
+      "nombre": "Orden Correctiva",
+      "descripcion": "Mantenimiento correctivo no programado",
+      "activo": 1
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  PM order class ID
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Order class code
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Order class name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Order class description
+</ResponseField>
+
+## Get PM Activity Classes
+
+```http
+GET /api/v1/catalogos/pm/actividades
+```
+
+Retrieve all active preventive maintenance activity classes.
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/catalogos/pm/actividades"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "codigo": "ACT01",
+      "nombre": "Inspección General",
+      "descripcion": "Revisión visual y funcional del equipo",
+      "activo": 1
+    },
+    {
+      "id": 2,
+      "codigo": "ACT02",
+      "nombre": "Lubricación",
+      "descripcion": "Aplicación de lubricantes en puntos críticos",
+      "activo": 1
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  PM activity class ID
+</ResponseField>
+
+<ResponseField name="codigo" type="string">
+  Activity class code
+</ResponseField>
+
+<ResponseField name="nombre" type="string">
+  Activity class name
+</ResponseField>
+
+<ResponseField name="descripcion" type="string">
+  Activity class description
+</ResponseField>
+
+## Get PM Matrix
+
+```http
+GET /api/v1/catalogos/pm/matriz
+```
+
+Retrieve all active valid combinations of PM order and activity classes.
+
+**Authentication**: None required
+
+### Example Request
+
+```bash
+curl "https://your-domain.com/api/v1/catalogos/pm/matriz"
+```
+
+### Response
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "pm_clase_orden_id": 1,
+      "pm_clase_actividad_id": 1,
+      "activo": 1,
+      "claseOrden": {
+        "id": 1,
+        "codigo": "PM01",
+        "nombre": "Orden Preventiva"
+      },
+      "claseActividad": {
+        "id": 1,
+        "codigo": "ACT01",
+        "nombre": "Inspección General"
+      }
+    },
+    {
+      "id": 2,
+      "pm_clase_orden_id": 1,
+      "pm_clase_actividad_id": 2,
+      "activo": 1,
+      "claseOrden": {
+        "id": 1,
+        "codigo": "PM01",
+        "nombre": "Orden Preventiva"
+      },
+      "claseActividad": {
+        "id": 2,
+        "codigo": "ACT02",
+        "nombre": "Lubricación"
+      }
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="integer">
+  Matrix combination ID
+</ResponseField>
+
+<ResponseField name="pm_clase_orden_id" type="integer">
+  PM order class ID
+</ResponseField>
+
+<ResponseField name="pm_clase_actividad_id" type="integer">
+  PM activity class ID
+</ResponseField>
+
+<ResponseField name="claseOrden" type="object">
+  PM order class details
+</ResponseField>
+
+<ResponseField name="claseActividad" type="object">
+  PM activity class details
+</ResponseField>
+
+<Note>
+  When creating or updating entries, the combination of `pm_clase_orden_id` and `pm_clase_actividad_id` must exist in this matrix, or the request will fail with a validation error.
+</Note>
+
+## Usage in Forms
+
+These catalogs are typically loaded once at application startup and cached:
+
+```javascript
+// Load all catalogs on app initialization
+const catalogs = {
+  criterios: await fetch('/api/v1/catalogos/criterios').then(r => r.json()),
+  impactos: await fetch('/api/v1/catalogos/impactos').then(r => r.json()),
+  pmOrdenes: await fetch('/api/v1/catalogos/pm/ordenes').then(r => r.json()),
+  pmActividades: await fetch('/api/v1/catalogos/pm/actividades').then(r => r.json()),
+  pmMatriz: await fetch('/api/v1/catalogos/pm/matriz').then(r => r.json())
+};
+
+// Use in form dropdowns
+<select name="entrada_criterio_id">
+  {catalogs.criterios.data.map(c => (
+    <option value={c.id}>{c.nombre}</option>
+  ))}
+</select>
+```

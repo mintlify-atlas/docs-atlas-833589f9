@@ -1,0 +1,392 @@
+---
+title: 'Database Setup'
+description: 'Set up MySQL database and run migrations for Bitácora Operativa'
+---
+
+## Overview
+
+Bitácora Operativa uses MySQL 8.0+ as its database. This guide covers database creation, running migrations, and seeding initial data.
+
+## Database Creation
+
+<Steps>
+  <Step title="Connect to MySQL">
+    ```bash
+    mysql -u root -p
+    ```
+  </Step>
+  
+  <Step title="Create database">
+    ```sql
+    CREATE DATABASE bitacora_operativa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    ```
+  </Step>
+  
+  <Step title="Create database user (recommended)">
+    ```sql
+    CREATE USER 'bitacora_user'@'localhost' IDENTIFIED BY 'your_secure_password';
+    GRANT ALL PRIVILEGES ON bitacora_operativa.* TO 'bitacora_user'@'localhost';
+    FLUSH PRIVILEGES;
+    ```
+    
+    <Warning>
+      Use a strong password for the database user in production.
+    </Warning>
+  </Step>
+  
+  <Step title="Verify database creation">
+    ```sql
+    SHOW DATABASES;
+    USE bitacora_operativa;
+    ```
+  </Step>
+</Steps>
+
+## Update .env Configuration
+
+Update your `.env` file with the database credentials:
+
+```bash
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=bitacora_operativa
+DB_USERNAME=bitacora_user
+DB_PASSWORD=your_secure_password
+```
+
+## Database Schema
+
+Bitácora Operativa uses Laravel migrations to create and manage the database schema. The schema is organized into 12 consolidated migrations.
+
+### Migration Order
+
+Migrations run in the following order:
+
+<Steps>
+  <Step title="001 - Users Table">
+    Creates the `usuarios` table for user authentication.
+  </Step>
+  
+  <Step title="002 - Spatie Permission Tables">
+    Creates tables for role-based access control (RBAC):
+    - `roles`
+    - `permissions`
+    - `role_has_permissions`
+    - `model_has_roles`
+    - `model_has_permissions`
+  </Step>
+  
+  <Step title="003 - Configuration Tables">
+    Creates system configuration tables:
+    - `configuracion_sistema`
+  </Step>
+  
+  <Step title="004 - Master Data (SAP-like)">
+    Creates tables for technical locations and equipment:
+    - `dm_ubicaciones_tecnicas`
+    - `dm_equipos`
+    - `dm_detalle_niveles_ubicacion`
+  </Step>
+  
+  <Step title="005 - Operational Catalogs">
+    Creates operational classification tables:
+    - `catalogo_criterios`
+    - `catalogo_impactos`
+  </Step>
+  
+  <Step title="006 - PM Tables">
+    Creates preventive maintenance tables:
+    - `pm_clases_orden`
+    - `pm_clases_actividad`
+    - `pm_matriz`
+  </Step>
+  
+  <Step title="007 - Logbook Entries">
+    Creates main logbook tables:
+    - `entradas_bitacora`
+    - `entradas_referencias_externas`
+    - `entradas_inventario_elementos`
+    - `entradas_ubicaciones_equipos`
+  </Step>
+  
+  <Step title="008 - Attachments">
+    Creates attachment storage table:
+    - `adjuntos`
+  </Step>
+  
+  <Step title="009 - Inventory Catalogs">
+    Creates network inventory catalog tables:
+    - `inv_redes`
+    - `inv_dominios`
+    - `inv_tipos_elemento`
+  </Step>
+  
+  <Step title="010 - Import Rules">
+    Creates import management tables:
+    - `inv_import_rules`
+    - `inv_importaciones_redes`
+    - `inv_importaciones_errores`
+  </Step>
+  
+  <Step title="011 - Inventory Elements">
+    Creates network element tables:
+    - `inv_elementos`
+    - `inv_elementos_nodos`
+    - `inv_elementos_enlaces`
+    - `inv_elementos_servicios`
+    - `inv_elementos_tuneles`
+  </Step>
+  
+  <Step title="012 - External Systems">
+    Creates external reference systems table:
+    - `sistemas_externos`
+  </Step>
+</Steps>
+
+## Running Migrations
+
+### First-Time Setup
+
+For initial deployment, run migrations with the `--force` flag (required in production):
+
+```bash
+php artisan migrate --force
+```
+
+<Note>
+  The `--force` flag is required when `APP_ENV=production` to prevent accidental migrations.
+</Note>
+
+### Development Environment
+
+In development (`APP_ENV=local`), you can run:
+
+```bash
+php artisan migrate
+```
+
+### Fresh Installation (Development Only)
+
+<Warning>
+  **This will drop all tables and data.** Only use in development.
+</Warning>
+
+```bash
+php artisan migrate:fresh --seed
+```
+
+## Database Seeders
+
+Bitácora Operativa includes seeders to populate initial data required for the application to function.
+
+### Seeder Execution Order
+
+The `DatabaseSeeder` runs the following seeders in order:
+
+<Steps>
+  <Step title="ConfiguracionSistemaSeeder">
+    **Creates:**
+    - Default system configuration
+    - Default users (admin and operator)
+    - Default roles and permissions
+    
+    **Default Users:**
+    
+    | Email | Role | Password |
+    |-------|------|----------|
+    | `admin@bitacora.test` | Administrador | `12345678` |
+    | `operador@bitacora.test` | Operador | `12345678` |
+    
+    <Warning>
+      **Change these default passwords immediately after first login in production!**
+    </Warning>
+  </Step>
+  
+  <Step title="CatalogoOperativoSeeder">
+    **Creates:**
+    - Default operational criteria (Criterios)
+    - Default impact levels (Impactos)
+  </Step>
+  
+  <Step title="PmLikeSeeder">
+    **Creates:**
+    - Default PM order classes (Clases de Orden)
+    - Default PM activity classes (Clases de Actividad)
+    - Sample PM matrix entries
+  </Step>
+  
+  <Step title="SistemasExternosSeeder">
+    **Creates:**
+    - Default external reference systems
+    - Validation regex patterns for ticket/folio formats
+  </Step>
+  
+  <Step title="InventarioRedesDominiosSeeder">
+    **Creates:**
+    - Default network inventory structures (Redes)
+    - Default network domains (Dominios)
+    - Element type catalog (Tipos de Elemento)
+  </Step>
+  
+  <Step title="ImportRuleSeeder">
+    **Creates:**
+    - Default import rules for CSV data
+    - Mapping configurations for network element imports
+  </Step>
+</Steps>
+
+### Running Seeders
+
+**First-time deployment:**
+
+```bash
+php artisan db:seed --force
+```
+
+**Development environment:**
+
+```bash
+php artisan db:seed
+```
+
+**Run specific seeder:**
+
+```bash
+php artisan db:seed --class=ConfiguracionSistemaSeeder --force
+```
+
+## Default Users and Security
+
+### Default Credentials
+
+After seeding, two users are created:
+
+**Administrator:**
+```
+Email: admin@bitacora.test
+Password: 12345678
+Role: Administrador
+```
+
+**Operator:**
+```
+Email: operador@bitacora.test
+Password: 12345678
+Role: Operador
+```
+
+<Warning>
+  **CRITICAL SECURITY STEP:**
+  
+  These default credentials are well-known and **must be changed immediately** in production:
+  
+  1. Log in with default credentials
+  2. Navigate to user configuration
+  3. Change password to a strong, unique password
+  4. Optionally, change email addresses to real addresses
+  5. Consider deleting or disabling the `operador@bitacora.test` account if not needed
+</Warning>
+
+### Changing Default Passwords
+
+<Steps>
+  <Step title="Log in to application">
+    Access the application at your configured `APP_URL` and log in with default credentials.
+  </Step>
+  
+  <Step title="Access user settings">
+    Click on user menu > "Configuración de Usuario"
+  </Step>
+  
+  <Step title="Change password">
+    Enter new secure password (minimum 8 characters recommended to be 12+ with mixed case, numbers, symbols).
+  </Step>
+  
+  <Step title="Repeat for all default users">
+    Log out and repeat for the operator account.
+  </Step>
+</Steps>
+
+## Verifying Database Setup
+
+### Check Migration Status
+
+```bash
+php artisan migrate:status
+```
+
+Expected output:
+```
++------+---------------------------------------------------------------+-------+
+| Ran? | Migration                                                     | Batch |
++------+---------------------------------------------------------------+-------+
+| Yes  | 001_create_usuarios_table                                     | 1     |
+| Yes  | 002_create_spatie_permission_tables                           | 1     |
+| Yes  | 003_create_configuracion_tables                               | 1     |
+...
+```
+
+### Verify Seeded Data
+
+```bash
+# Check users
+mysql -u bitacora_user -p bitacora_operativa -e "SELECT email, name FROM usuarios;"
+
+# Check roles
+mysql -u bitacora_user -p bitacora_operativa -e "SELECT name FROM roles;"
+
+# Check system configuration
+mysql -u bitacora_user -p bitacora_operativa -e "SELECT clave, valor FROM configuracion_sistema;"
+```
+
+## Troubleshooting
+
+### Connection Refused
+
+```
+Illuminate\Database\QueryException: SQLSTATE[HY000] [2002] Connection refused
+```
+
+**Solution:**
+- Verify MySQL is running: `systemctl status mysql`
+- Check `DB_HOST` and `DB_PORT` in `.env`
+- Ensure firewall allows MySQL connections
+
+### Access Denied
+
+```
+SQLSTATE[HY000] [1045] Access denied for user 'bitacora_user'@'localhost'
+```
+
+**Solution:**
+- Verify credentials in `.env` match database user
+- Check user privileges: `SHOW GRANTS FOR 'bitacora_user'@'localhost';`
+
+### Database Does Not Exist
+
+```
+SQLSTATE[HY000] [1049] Unknown database 'bitacora_operativa'
+```
+
+**Solution:**
+- Create the database: `CREATE DATABASE bitacora_operativa;`
+- Verify `DB_DATABASE` in `.env` matches database name
+
+### Migration Already Exists
+
+```
+Migration table not found
+```
+
+**Solution:**
+```bash
+php artisan migrate:install
+php artisan migrate --force
+```
+
+## Next Steps
+
+<Card title="Production Checklist" icon="clipboard-check" href="/deployment/production-checklist">
+  Review security settings and pre-deployment checklist
+</Card>

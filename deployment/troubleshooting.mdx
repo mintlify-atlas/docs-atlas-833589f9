@@ -1,0 +1,724 @@
+---
+title: 'Troubleshooting'
+description: 'Common issues and solutions for Bitácora Operativa deployment'
+---
+
+## Overview
+
+This guide covers common deployment issues, debugging techniques, and solutions for Bitácora Operativa in production environments.
+
+## Common Issues
+
+### Application Shows Blank Page
+
+**Symptom:** Accessing the application shows a blank white page with no content.
+
+**Possible Causes:**
+
+<Steps>
+  <Step title="Check PHP errors">
+    View web server error log:
+    
+    ```bash
+    # Nginx
+    tail -f /var/log/nginx/error.log
+    
+    # Apache
+    tail -f /var/log/apache2/error.log
+    ```
+  </Step>
+  
+  <Step title="Check Laravel logs">
+    ```bash
+    tail -f storage/logs/laravel.log
+    ```
+  </Step>
+  
+  <Step title="Enable debug mode temporarily">
+    <Warning>
+      Only enable debug mode temporarily for troubleshooting. Disable immediately after.
+    </Warning>
+    
+    Edit `.env`:
+    ```bash
+    APP_DEBUG=true
+    ```
+    
+    Clear config cache:
+    ```bash
+    php artisan config:clear
+    ```
+    
+    Reload the page to see detailed error messages.
+    
+    **Remember to disable after troubleshooting:**
+    ```bash
+    APP_DEBUG=false
+    php artisan config:cache
+    ```
+  </Step>
+  
+  <Step title="Check file permissions">
+    ```bash
+    # Storage and cache must be writable
+    sudo chmod -R 775 storage bootstrap/cache
+    sudo chown -R www-data:www-data storage bootstrap/cache
+    ```
+  </Step>
+</Steps>
+
+### 500 Internal Server Error
+
+**Symptom:** Application returns HTTP 500 error.
+
+**Solutions:**
+
+<Steps>
+  <Step title="Check Laravel logs">
+    ```bash
+    tail -n 100 storage/logs/laravel.log
+    ```
+    
+    Look for PHP errors, exceptions, or stack traces.
+  </Step>
+  
+  <Step title="Verify .env configuration">
+    ```bash
+    # Ensure APP_KEY is set
+    grep APP_KEY .env
+    
+    # Regenerate if missing
+    php artisan key:generate
+    ```
+  </Step>
+  
+  <Step title="Clear all caches">
+    ```bash
+    php artisan optimize:clear
+    php artisan config:clear
+    php artisan route:clear
+    php artisan view:clear
+    php artisan cache:clear
+    ```
+  </Step>
+  
+  <Step title="Check PHP memory limit">
+    ```bash
+    php -i | grep memory_limit
+    ```
+    
+    Increase if needed in `/etc/php/8.1/fpm/php.ini`:
+    ```ini
+    memory_limit = 256M
+    ```
+    
+    Restart PHP-FPM:
+    ```bash
+    sudo systemctl restart php8.1-fpm
+    ```
+  </Step>
+</Steps>
+
+### Database Connection Errors
+
+**Symptom:** 
+```
+Illuminate\Database\QueryException: SQLSTATE[HY000] [2002] Connection refused
+```
+
+**Solutions:**
+
+<Steps>
+  <Step title="Verify MySQL is running">
+    ```bash
+    sudo systemctl status mysql
+    
+    # If stopped, start it
+    sudo systemctl start mysql
+    ```
+  </Step>
+  
+  <Step title="Check database credentials">
+    Verify `.env` settings:
+    ```bash
+    DB_CONNECTION=mysql
+    DB_HOST=127.0.0.1
+    DB_PORT=3306
+    DB_DATABASE=bitacora_operativa
+    DB_USERNAME=bitacora_user
+    DB_PASSWORD=your_password
+    ```
+    
+    Test connection:
+    ```bash
+    mysql -h 127.0.0.1 -u bitacora_user -p bitacora_operativa
+    ```
+  </Step>
+  
+  <Step title="Check MySQL bind address">
+    Edit `/etc/mysql/mysql.conf.d/mysqld.cnf`:
+    ```ini
+    bind-address = 127.0.0.1
+    ```
+    
+    If DB_HOST is `localhost`, MySQL might use socket instead:
+    ```bash
+    DB_HOST=127.0.0.1  # Force TCP connection
+    ```
+    
+    Restart MySQL:
+    ```bash
+    sudo systemctl restart mysql
+    ```
+  </Step>
+  
+  <Step title="Verify database exists">
+    ```bash
+    mysql -u root -p -e "SHOW DATABASES;"
+    ```
+    
+    Create if missing:
+    ```sql
+    CREATE DATABASE bitacora_operativa CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    ```
+  </Step>
+</Steps>
+
+### Permission Denied Errors
+
+**Symptom:**
+```
+file_put_contents(/path/to/bitacora/storage/framework/sessions/xxx): failed to open stream: Permission denied
+```
+
+**Solutions:**
+
+<Steps>
+  <Step title="Set correct ownership">
+    ```bash
+    sudo chown -R www-data:www-data /path/to/bitacora-operativa
+    ```
+    
+    <Note>
+      Replace `www-data` with your web server user (`nginx`, `apache`, etc.)
+    </Note>
+  </Step>
+  
+  <Step title="Set directory permissions">
+    ```bash
+    # Directories
+    sudo find /path/to/bitacora-operativa -type d -exec chmod 755 {} \;
+    
+    # Files
+    sudo find /path/to/bitacora-operativa -type f -exec chmod 644 {} \;
+    
+    # Writable directories
+    sudo chmod -R 775 storage bootstrap/cache
+    ```
+  </Step>
+  
+  <Step title="Verify SELinux context (if using SELinux)">
+    ```bash
+    # Check SELinux status
+    getenforce
+    
+    # Set context for storage
+    sudo chcon -R -t httpd_sys_rw_content_t storage
+    sudo chcon -R -t httpd_sys_rw_content_t bootstrap/cache
+    
+    # Or disable SELinux (not recommended)
+    sudo setenforce 0
+    ```
+  </Step>
+</Steps>
+
+### Storage Link Not Working
+
+**Symptom:** Uploaded images/attachments return 404 errors.
+
+**Solutions:**
+
+<Steps>
+  <Step title="Verify storage link exists">
+    ```bash
+    ls -la public/storage
+    ```
+    
+    Should show:
+    ```
+    lrwxrwxrwx 1 www-data www-data 35 Mar 14 12:00 public/storage -> ../storage/app/public
+    ```
+  </Step>
+  
+  <Step title="Remove and recreate link">
+    ```bash
+    rm public/storage
+    php artisan storage:link
+    ```
+  </Step>
+  
+  <Step title="Check file exists in storage">
+    ```bash
+    ls -la storage/app/public/adjuntos/
+    ```
+    
+    Verify uploaded files are present.
+  </Step>
+  
+  <Step title="Verify web server allows symlinks">
+    **Apache:** Ensure `FollowSymLinks` is enabled:
+    ```apache
+    <Directory /path/to/bitacora-operativa/public>
+        Options FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+    ```
+    
+    **Nginx:** Symlinks are followed by default.
+  </Step>
+</Steps>
+
+### Frontend Not Loading / Assets 404
+
+**Symptom:** Application loads but CSS/JS missing, console shows 404 errors for assets.
+
+**Solutions:**
+
+<Steps>
+  <Step title="Rebuild frontend assets">
+    ```bash
+    npm run build
+    ```
+  </Step>
+  
+  <Step title="Verify build output exists">
+    ```bash
+    ls -la public/build/
+    ```
+    
+    Should contain:
+    - `manifest.json`
+    - `assets/*.js`
+    - `assets/*.css`
+  </Step>
+  
+  <Step title="Check APP_URL in .env">
+    ```bash
+    APP_URL=https://your-domain.com
+    ```
+    
+    Must match actual domain. Clear config:
+    ```bash
+    php artisan config:cache
+    ```
+  </Step>
+  
+  <Step title="Verify web server serves static files">
+    **Nginx:** Check location blocks:
+    ```nginx
+    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2)$ {
+        expires 1y;
+        access_log off;
+    }
+    ```
+  </Step>
+</Steps>
+
+### Rate Limiting Issues (429 Too Many Requests)
+
+**Symptom:** Users receive "429 Too Many Requests" errors.
+
+**Solutions:**
+
+<Steps>
+  <Step title="Adjust rate limits in .env">
+    ```bash
+    RATE_LIMIT_API_ENABLED=true
+    RATE_LIMIT_API_MAX_ATTEMPTS=120  # Increase from 60
+    RATE_LIMIT_API_DECAY_MINUTES=1
+    
+    RATE_LIMIT_LOGIN_ENABLED=true
+    RATE_LIMIT_LOGIN_MAX_ATTEMPTS=10  # Increase from 5
+    RATE_LIMIT_LOGIN_DECAY_SECONDS=300
+    ```
+  </Step>
+  
+  <Step title="Clear cache after changes">
+    ```bash
+    php artisan optimize:clear
+    php artisan config:cache
+    ```
+  </Step>
+  
+  <Step title="Temporarily disable for testing">
+    <Warning>
+      Only for troubleshooting. Re-enable in production.
+    </Warning>
+    
+    ```bash
+    RATE_LIMIT_API_ENABLED=false
+    RATE_LIMIT_LOGIN_ENABLED=false
+    ```
+    
+    Clear cache:
+    ```bash
+    php artisan config:cache
+    ```
+  </Step>
+</Steps>
+
+### Session Expired / CSRF Token Mismatch
+
+**Symptom:** 
+```
+419 | Page Expired (CSRF token mismatch)
+```
+
+**Solutions:**
+
+<Steps>
+  <Step title="Check session configuration">
+    Verify `.env`:
+    ```bash
+    SESSION_DRIVER=file
+    SESSION_LIFETIME=120
+    ```
+  </Step>
+  
+  <Step title="Ensure session storage is writable">
+    ```bash
+    sudo chmod -R 775 storage/framework/sessions
+    sudo chown -R www-data:www-data storage/framework/sessions
+    ```
+  </Step>
+  
+  <Step title="Check domain and secure cookies">
+    In `config/session.php` (or via .env):
+    ```php
+    'domain' => env('SESSION_DOMAIN', null),
+    'secure' => env('SESSION_SECURE_COOKIE', true),  // true for HTTPS
+    'same_site' => 'lax',
+    ```
+    
+    For HTTPS sites:
+    ```bash
+    SESSION_SECURE_COOKIE=true
+    ```
+  </Step>
+  
+  <Step title="Clear sessions and cache">
+    ```bash
+    php artisan session:flush  # If session driver is database
+    
+    # Or manually delete session files
+    rm -rf storage/framework/sessions/*
+    
+    php artisan config:cache
+    ```
+  </Step>
+</Steps>
+
+## Debugging Techniques
+
+### Enable Debug Mode (Temporarily)
+
+<Warning>
+  **Never leave debug mode enabled in production.** It exposes sensitive information including environment variables, database queries, and application paths.
+</Warning>
+
+```bash
+# Edit .env
+APP_DEBUG=true
+
+# Clear config cache
+php artisan config:clear
+
+# After debugging, DISABLE immediately
+APP_DEBUG=false
+php artisan config:cache
+```
+
+### Log Locations
+
+**Laravel application logs:**
+```bash
+tail -f storage/logs/laravel.log
+```
+
+**Web server logs:**
+```bash
+# Nginx
+tail -f /var/log/nginx/error.log
+tail -f /var/log/nginx/access.log
+
+# Apache
+tail -f /var/log/apache2/error.log
+tail -f /var/log/apache2/access.log
+```
+
+**PHP-FPM logs:**
+```bash
+tail -f /var/log/php8.1-fpm.log
+```
+
+**MySQL logs:**
+```bash
+tail -f /var/log/mysql/error.log
+```
+
+### Increase Log Verbosity
+
+Edit `.env`:
+```bash
+LOG_LEVEL=debug  # Options: debug, info, notice, warning, error, critical, alert, emergency
+```
+
+Clear cache:
+```bash
+php artisan config:cache
+```
+
+**Set back to error after debugging:**
+```bash
+LOG_LEVEL=error
+php artisan config:cache
+```
+
+### Check Application Status
+
+```bash
+# Check PHP version and extensions
+php -v
+php -m
+
+# Check Composer version
+composer --version
+
+# Check Node/npm version
+node --version
+npm --version
+
+# Check Laravel version
+php artisan --version
+
+# Check migration status
+php artisan migrate:status
+
+# Check routes
+php artisan route:list
+
+# Check configuration
+php artisan config:show
+```
+
+### Test Database Connection
+
+```bash
+# Via Laravel tinker
+php artisan tinker
+```
+
+```php
+>>> DB::connection()->getPdo();
+>>> DB::table('usuarios')->count();
+>>> exit
+```
+
+### Clear All Caches
+
+```bash
+# Clear everything
+php artisan optimize:clear
+
+# Or individually
+php artisan config:clear
+php artisan route:clear
+php artisan view:clear
+php artisan cache:clear
+php artisan event:clear
+
+# Clear compiled classes
+php artisan clear-compiled
+
+# Rebuild autoloader
+composer dump-autoload
+```
+
+## Performance Issues
+
+### Slow Page Load Times
+
+<Steps>
+  <Step title="Enable query logging (development only)">
+    ```bash
+    DB_LOG_QUERIES=true
+    ```
+    
+    Check logs for slow queries:
+    ```bash
+    tail -f storage/logs/laravel.log | grep "SELECT"
+    ```
+  </Step>
+  
+  <Step title="Check OPcache status">
+    ```bash
+    php -i | grep opcache
+    ```
+    
+    Ensure enabled:
+    ```ini
+    opcache.enable=1
+    ```
+  </Step>
+  
+  <Step title="Optimize caches">
+    ```bash
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    ```
+  </Step>
+  
+  <Step title="Check server resources">
+    ```bash
+    # CPU usage
+    top
+    
+    # Memory usage
+    free -h
+    
+    # Disk usage
+    df -h
+    
+    # Disk I/O
+    iostat -x 1
+    ```
+  </Step>
+</Steps>
+
+### High Memory Usage
+
+<Steps>
+  <Step title="Optimize PHP-FPM pool">
+    Edit `/etc/php/8.1/fpm/pool.d/www.conf`:
+    ```ini
+    pm = dynamic
+    pm.max_children = 25  # Reduce if memory constrained
+    pm.start_servers = 5
+    pm.min_spare_servers = 2
+    pm.max_spare_servers = 10
+    ```
+    
+    Restart:
+    ```bash
+    sudo systemctl restart php8.1-fpm
+    ```
+  </Step>
+  
+  <Step title="Increase PHP memory limit">
+    Edit `/etc/php/8.1/fpm/php.ini`:
+    ```ini
+    memory_limit = 256M
+    ```
+    
+    Restart:
+    ```bash
+    sudo systemctl restart php8.1-fpm
+    ```
+  </Step>
+</Steps>
+
+## Getting Help
+
+### Information to Gather
+
+When seeking help, provide:
+
+1. **Error messages** (from Laravel logs and web server logs)
+2. **Environment details:**
+   ```bash
+   php -v
+   composer --version
+   mysql --version
+   cat /etc/os-release
+   ```
+3. **Configuration** (sanitize sensitive data):
+   ```bash
+   php artisan config:show
+   ```
+4. **Steps to reproduce** the issue
+5. **Recent changes** (deployments, config changes, etc.)
+
+### Emergency Recovery
+
+If application is completely broken:
+
+<Steps>
+  <Step title="Enable maintenance mode">
+    ```bash
+    php artisan down
+    ```
+  </Step>
+  
+  <Step title="Rollback to last working version">
+    ```bash
+    git log --oneline
+    git reset --hard <last-working-commit>
+    ```
+  </Step>
+  
+  <Step title="Restore database from backup">
+    ```bash
+    mysql -u bitacora_user -p bitacora_operativa < backup.sql
+    ```
+  </Step>
+  
+  <Step title="Rebuild application">
+    ```bash
+    composer install --no-dev --optimize-autoloader
+    npm ci
+    npm run build
+    php artisan migrate --force
+    php artisan optimize:clear
+    php artisan config:cache
+    php artisan route:cache
+    php artisan view:cache
+    sudo systemctl reload php8.1-fpm
+    ```
+  </Step>
+  
+  <Step title="Disable maintenance mode">
+    ```bash
+    php artisan up
+    ```
+  </Step>
+</Steps>
+
+## Troubleshooting Checklist
+
+- [ ] Check Laravel logs (`storage/logs/laravel.log`)
+- [ ] Check web server error logs
+- [ ] Verify `.env` configuration
+- [ ] Check database connection
+- [ ] Verify file permissions (storage, bootstrap/cache)
+- [ ] Ensure storage link exists
+- [ ] Clear all caches
+- [ ] Rebuild frontend assets
+- [ ] Restart PHP-FPM
+- [ ] Check server resources (CPU, RAM, disk)
+- [ ] Test in debug mode (temporarily)
+- [ ] Review recent changes
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Production Checklist" icon="clipboard-check" href="/deployment/production-checklist">
+    Review security and configuration settings
+  </Card>
+  
+  <Card title="Optimization" icon="gauge" href="/deployment/optimization">
+    Performance tuning and caching strategies
+  </Card>
+</CardGroup>

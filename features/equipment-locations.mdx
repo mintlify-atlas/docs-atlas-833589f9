@@ -1,0 +1,502 @@
+---
+title: 'Equipment Locations'
+description: 'SAP-like hierarchical technical location and equipment management system'
+---
+
+## Overview
+
+The equipment location system provides a SAP-inspired hierarchical structure for managing technical locations (ubicaciones técnicas) and equipment. It supports up to 8 levels of hierarchy with structured codes.
+
+<CardGroup cols={2}>
+  <Card title="Hierarchical Structure" icon="sitemap">
+    Up to 8 levels of location hierarchy
+  </Card>
+  <Card title="Structured Codes" icon="barcode">
+    SAP-like location codes with level segments
+  </Card>
+  <Card title="Equipment Registry" icon="server">
+    Equipment linked to technical locations
+  </Card>
+  <Card title="SAP Integration" icon="plug">
+    Import from SAP ZPM017 reports
+  </Card>
+</CardGroup>
+
+## Technical Locations (Ubicaciones Técnicas)
+
+### Hierarchical Code Structure
+
+Technical locations use a structured code format similar to SAP's functional location system:
+
+```php
+// From app/Models/DmUbicacionTecnica.php
+protected $fillable = [
+    'codigo',      // Full hierarchical code (e.g., "CF-CITO-01-EST-01-CUART-001-01")
+    'nombre',      // Location name
+    'nivel_1',     // 2 chars  - Country/Region
+    'nivel_2',     // 4 chars  - Site/City
+    'nivel_3',     // 2 chars  - Building/Area
+    'nivel_4',     // 3 chars  - Floor/Zone
+    'nivel_5',     // 2 chars  - Room/Section
+    'nivel_6',     // 5 chars  - Sub-location
+    'nivel_7',     // 3 chars  - Position
+    'nivel_8',     // 2 chars  - Sub-position
+    'activo',      // Active flag
+    'fuente',      // 'Manual' or 'Importacion'
+    'last_sync_at', // Last sync timestamp
+];
+```
+
+### Code Format Example
+
+```text
+Full Code: CF-CITO-01-EST-01-CUART-001-01
+
+Breakdown:
+  CF       = Country/Region (nivel_1)
+  CITO     = Site/City (nivel_2)
+  01       = Building (nivel_3)
+  EST      = Floor (nivel_4)
+  01       = Room (nivel_5)
+  CUART    = Sub-location (nivel_6)
+  001      = Position (nivel_7)
+  01       = Sub-position (nivel_8)
+```
+
+<Info>
+Not all 8 levels are required. A location can use only the levels needed for its granularity (e.g., `CF-CITO-01` for a simple building-level location).
+</Info>
+
+### Database Schema
+
+```sql
+-- From database/migrations/004_create_dm_ubicaciones_y_equipos_tables.php
+CREATE TABLE dm_ubicaciones_tecnicas (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    codigo VARCHAR(80) UNIQUE,
+    nombre VARCHAR(200),
+    nivel_1 CHAR(2),
+    nivel_2 CHAR(4),
+    nivel_3 CHAR(2),
+    nivel_4 CHAR(3),
+    nivel_5 CHAR(2),
+    nivel_6 CHAR(5),
+    nivel_7 CHAR(3),
+    nivel_8 CHAR(2),
+    activo TINYINT DEFAULT 1,
+    fuente ENUM('Manual', 'Importacion') DEFAULT 'Manual',
+    last_sync_at DATETIME,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_nivel_1 (nivel_1),
+    INDEX idx_nivel_1_2 (nivel_1, nivel_2),
+    INDEX idx_nivel_3 (nivel_3),
+    INDEX idx_nivel_4 (nivel_4),
+    INDEX idx_nivel_5 (nivel_5),
+    INDEX idx_nivel_6 (nivel_6),
+    INDEX idx_nivel_7 (nivel_7),
+    INDEX idx_nivel_8 (nivel_8),
+    INDEX idx_activo (activo)
+);
+```
+
+## Level Detail Catalog
+
+The system maintains a catalog of valid codes for each level:
+
+```sql
+CREATE TABLE dm_ubicacion_detalle_nivel (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    nivel TINYINT,              -- Level number (1-8)
+    codigo VARCHAR(20),         -- Level code
+    nombre VARCHAR(160),        -- Level name
+    descripcion VARCHAR(255),   -- Description
+    rama_nivel_3 CHAR(2) DEFAULT '--',  -- Branch filter for nivel_3
+    activo TINYINT DEFAULT 1,
+    origen ENUM('Detectado', 'Homologado') DEFAULT 'Homologado',
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    UNIQUE KEY (nivel, codigo, rama_nivel_3)
+);
+```
+
+### Purpose
+
+This catalog table serves multiple purposes:
+
+1. **Validation**: Ensure location codes use valid level values
+2. **Standardization**: Maintain consistent naming across locations
+3. **Auto-detection**: Discover new codes from imported data
+4. **Branching**: Different nivel_3 branches can have different valid values for deeper levels
+
+### Example Level Catalog
+
+```json
+[
+  {"nivel": 1, "codigo": "CF", "nombre": "Central Federal"},
+  {"nivel": 1, "codigo": "CP", "nombre": "Central Provincial"},
+  {"nivel": 2, "codigo": "CITO", "nombre": "Ciudad de Mexico"},
+  {"nivel": 2, "codigo": "GDLJ", "nombre": "Guadalajara"},
+  {"nivel": 3, "codigo": "01", "nombre": "Edificio 1", "rama_nivel_3": "01"},
+  {"nivel": 4, "codigo": "EST", "nombre": "Estacion", "rama_nivel_3": "01"},
+  {"nivel": 4, "codigo": "SAL", "nombre": "Sala", "rama_nivel_3": "01"}
+]
+```
+
+## Equipment Management
+
+Equipment is linked to technical locations:
+
+```php
+// From app/Models/DmEquipo.php
+protected $fillable = [
+    'codigo',                  // Equipment code (unique)
+    'nombre',                  // Equipment name
+    'ubicacion_tecnica_id',    // Link to technical location
+    'area',                    // Functional area
+    'activo',                  // Active flag
+    'fuente',                  // 'Manual' or 'Importacion'
+    'last_sync_at',           // Last sync timestamp
+];
+```
+
+### Equipment Relationships
+
+```php
+// From app/Models/DmEquipo.php
+public function ubicacionTecnica()
+{
+    return $this->belongsTo(DmUbicacionTecnica::class, 'ubicacion_tecnica_id');
+}
+
+// Link to operational log entries (direct)
+public function entradasDirectas()
+{
+    return $this->hasMany(EntradaBitacora::class, 'equipo_id');
+}
+
+// Link to operational log entries (many-to-many)
+public function entradasPivot()
+{
+    return $this->belongsToMany(
+        EntradaBitacora::class,
+        'entrada_equipos',
+        'equipo_id',
+        'entrada_id'
+    );
+}
+```
+
+### Equipment Schema
+
+```sql
+CREATE TABLE dm_equipos (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    codigo VARCHAR(80) UNIQUE,
+    nombre VARCHAR(200),
+    ubicacion_tecnica_id BIGINT UNSIGNED,
+    area VARCHAR(40),
+    activo TINYINT DEFAULT 1,
+    fuente ENUM('Manual', 'Importacion') DEFAULT 'Manual',
+    last_sync_at DATETIME,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_ubicacion (ubicacion_tecnica_id),
+    INDEX idx_area (area),
+    INDEX idx_activo (activo),
+    
+    FOREIGN KEY (ubicacion_tecnica_id) 
+        REFERENCES dm_ubicaciones_tecnicas(id)
+        ON DELETE RESTRICT
+);
+```
+
+## Location Hierarchy Queries
+
+### Find Locations by Level
+
+```php
+// Find all locations at country level
+$paises = DmUbicacionTecnica::whereNotNull('nivel_1')
+    ->whereNull('nivel_2')
+    ->get();
+
+// Find all locations within a specific site
+$ubicaciones = DmUbicacionTecnica::where('nivel_1', 'CF')
+    ->where('nivel_2', 'CITO')
+    ->get();
+
+// Get deepest level locations (have nivel_8)
+$deepest = DmUbicacionTecnica::whereNotNull('nivel_8')->get();
+```
+
+### Hierarchical Navigation
+
+```php
+// Get all equipment at a location and its sub-locations
+$ubicacion = DmUbicacionTecnica::find($id);
+
+// Build prefix for searching sub-locations
+$prefix = $ubicacion->codigo;
+
+// Find all sub-locations
+$subLocations = DmUbicacionTecnica::where('codigo', 'like', $prefix . '%')
+    ->where('id', '!=', $ubicacion->id)
+    ->get();
+
+// Get all equipment in this location tree
+$equipmentIds = $subLocations->pluck('id')->push($ubicacion->id);
+$equipment = DmEquipo::whereIn('ubicacion_tecnica_id', $equipmentIds)->get();
+```
+
+## SAP Integration
+
+The system can import data from SAP using the ZPM017 report format:
+
+### Import Service
+
+```php
+// From app/Services/DmZpm017ImportService.php
+class DmZpm017ImportService
+{
+    public function import(string $filePath): array
+    {
+        // Parse SAP ZPM017 Excel format
+        // Extract ubicaciones técnicas and equipos
+        // Create/update records with fuente='Importacion'
+        // Return summary with counts and errors
+    }
+}
+```
+
+### Import Process
+
+<Steps>
+  <Step title="File Upload">
+    Administrator uploads ZPM017 Excel file
+  </Step>
+  <Step title="Parse Excel">
+    Extract ubicaciones técnicas and equipment data
+  </Step>
+  <Step title="Parse Codes">
+    Split location codes into nivel_1 through nivel_8
+  </Step>
+  <Step title="Detect Levels">
+    Automatically detect and catalog new level codes
+  </Step>
+  <Step title="Create/Update">
+    Create new locations and equipment or update existing
+  </Step>
+  <Step title="Mark Sync">
+    Update `last_sync_at` timestamp on imported records
+  </Step>
+  <Step title="Detect Stale">
+    Flag records not seen in recent imports as potentially inactive
+  </Step>
+</Steps>
+
+### Import vs Manual Sources
+
+```php
+// Manual creation
+$ubicacion = DmUbicacionTecnica::create([
+    'codigo' => 'CF-CITO-01',
+    'nombre' => 'Edificio Central Ciudad de Mexico',
+    'nivel_1' => 'CF',
+    'nivel_2' => 'CITO',
+    'nivel_3' => '01',
+    'fuente' => 'Manual',
+]);
+
+// Import creation
+$ubicacion = DmUbicacionTecnica::updateOrCreate(
+    ['codigo' => 'CF-CITO-01'],
+    [
+        'nombre' => 'Edificio Central Ciudad de Mexico',
+        'nivel_1' => 'CF',
+        'nivel_2' => 'CITO',
+        'nivel_3' => '01',
+        'fuente' => 'Importacion',
+        'last_sync_at' => now(),
+    ]
+);
+```
+
+<Warning>
+Locations and equipment created via import should not be manually edited, as they will be overwritten on the next import cycle.
+</Warning>
+
+## Linking to Operational Log
+
+Both locations and equipment can be linked to operational log entries:
+
+### Primary Relationships
+
+Each entry can have one primary location and equipment:
+
+```php
+// From app/Models/EntradaBitacora.php
+public function ubicacionTecnica()
+{
+    return $this->belongsTo(DmUbicacionTecnica::class, 'ubicacion_tecnica_id');
+}
+
+public function equipo()
+{
+    return $this->belongsTo(DmEquipo::class, 'equipo_id');
+}
+```
+
+### Additional Relationships
+
+Entries can also link to multiple locations and equipment:
+
+```php
+public function ubicaciones()
+{
+    return $this->belongsToMany(
+        DmUbicacionTecnica::class,
+        'entrada_ubicaciones',
+        'entrada_id',
+        'ubicacion_tecnica_id'
+    );
+}
+
+public function equipos()
+{
+    return $this->belongsToMany(
+        DmEquipo::class,
+        'entrada_equipos',
+        'entrada_id',
+        'equipo_id'
+    );
+}
+```
+
+### Usage Example
+
+```php
+// Create entry with primary and additional locations
+$entrada = EntradaBitacora::create([
+    'titulo' => 'Mantenimiento preventivo',
+    'ubicacion_tecnica_id' => 123,  // Primary location
+    'equipo_id' => 456,              // Primary equipment
+    // ... other fields
+]);
+
+// Link to additional locations and equipment
+$entrada->ubicaciones()->attach([124, 125]);
+$entrada->equipos()->attach([457, 458, 459]);
+```
+
+## Code Tooltips and Display
+
+The system provides tooltip components for displaying location codes:
+
+```vue
+<!-- From resources/js/components/UbicacionCodigoTooltip.vue -->
+<UbicacionCodigoTooltip :ubicacion="ubicacion" />
+```
+
+This component displays:
+- Full hierarchical code
+- Breakdown by level
+- Level names from catalog
+- Clickable segments for navigation
+
+## Querying Equipment with Locations
+
+```php
+// Get equipment with location details
+$equipos = DmEquipo::with('ubicacionTecnica')
+    ->where('activo', 1)
+    ->get();
+
+foreach ($equipos as $equipo) {
+    echo $equipo->codigo . ' @ ' . $equipo->ubicacionTecnica->codigo;
+}
+
+// Find equipment by location hierarchy
+$equipos = DmEquipo::whereHas('ubicacionTecnica', function($q) {
+    $q->where('nivel_1', 'CF')
+      ->where('nivel_2', 'CITO');
+})->get();
+```
+
+## Level Catalog Management
+
+Administrators can manage the level detail catalog:
+
+```php
+// Create new level detail
+DmUbicacionDetalleNivel::create([
+    'nivel' => 2,
+    'codigo' => 'MTRY',
+    'nombre' => 'Monterrey',
+    'descripcion' => 'Sede Monterrey',
+    'rama_nivel_3' => '--',  // Applies to all branches
+    'origen' => 'Homologado',
+]);
+
+// Get valid codes for a specific level
+$validCodes = DmUbicacionDetalleNivel::where('nivel', 2)
+    ->where('activo', 1)
+    ->pluck('nombre', 'codigo');
+```
+
+## Validation and Constraints
+
+### Location Code Validation
+
+```php
+// Validate that a code follows the hierarchy rules
+function validateLocationCode($codigo, $niveles) {
+    // Ensure nivel_1 is present
+    if (empty($niveles['nivel_1'])) {
+        return false;
+    }
+    
+    // Ensure no gaps in hierarchy
+    $lastLevel = 1;
+    for ($i = 2; $i <= 8; $i++) {
+        if (!empty($niveles["nivel_$i"])) {
+            if ($i > $lastLevel + 1) {
+                return false; // Gap detected
+            }
+            $lastLevel = $i;
+        }
+    }
+    
+    return true;
+}
+```
+
+### Equipment Constraints
+
+```php
+// Equipment cannot be deleted if referenced by log entries
+if ($equipo->entradasDirectas()->exists() || 
+    $equipo->entradasPivot()->exists()) {
+    throw new Exception('Equipment is referenced by log entries');
+}
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Operational Log" icon="book" href="/features/operational-log">
+    Link locations to log entries
+  </Card>
+  <Card title="Inventory Import" icon="file-import" href="/guides/inventory-import">
+    Import inventory and location data
+  </Card>
+  <Card title="Creating Entries" icon="pen" href="/guides/creating-entries">
+    Link locations to entries
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/locations-equipment">
+    View locations API
+  </Card>
+</CardGroup>

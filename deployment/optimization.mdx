@@ -1,0 +1,548 @@
+---
+title: 'Performance Optimization'
+description: 'Optimize Bitácora Operativa for production performance'
+---
+
+## Overview
+
+Proper optimization is critical for production performance. This guide covers dependency optimization, caching strategies, and performance tuning for Bitácora Operativa.
+
+## Dependency Optimization
+
+### Composer Dependencies
+
+<Note>
+  Install dependencies without development packages and with optimized autoloader.
+</Note>
+
+```bash
+composer install --no-dev --optimize-autoloader
+```
+
+**Flags explained:**
+- `--no-dev`: Excludes development dependencies (testing frameworks, debugging tools)
+- `--optimize-autoloader`: Creates optimized class maps for faster autoloading
+
+**What gets excluded:**
+- `fakerphp/faker`
+- `laravel/breeze`
+- `laravel/pint`
+- `laravel/sail`
+- `mockery/mockery`
+- `nunomaduro/collision`
+- `phpunit/phpunit`
+- `spatie/laravel-ignition`
+
+<Warning>
+  Never use `--no-dev` in development environments. Testing and debugging tools will be unavailable.
+</Warning>
+
+### NPM Dependencies
+
+Use `npm ci` for faster, reproducible builds in production:
+
+```bash
+npm ci
+```
+
+**Advantages of `npm ci` over `npm install`:**
+- Faster (10-50% faster than `npm install`)
+- Deletes `node_modules` before installing (clean install)
+- Uses exact versions from `package-lock.json`
+- Fails if `package.json` and `package-lock.json` are out of sync
+- Designed for automated environments (CI/CD, production)
+
+## Frontend Build Optimization
+
+### Production Build
+
+<Steps>
+  <Step title="Build frontend assets">
+    ```bash
+    npm run build
+    ```
+    
+    This runs Vite build with production optimizations:
+    - Minification of JavaScript and CSS
+    - Tree-shaking to remove unused code
+    - Code splitting for better caching
+    - Asset hashing for cache busting
+  </Step>
+  
+  <Step title="Verify build output">
+    ```bash
+    ls -lh public/build/
+    ```
+    
+    You should see:
+    - `manifest.json` - Asset manifest for Laravel
+    - `assets/*.js` - Minified JavaScript bundles
+    - `assets/*.css` - Minified CSS
+  </Step>
+</Steps>
+
+<Warning>
+  Never run `npm run dev` in production. It starts a development server that is not optimized and may expose debugging information.
+</Warning>
+
+### Build Performance Tips
+
+```bash
+# Use multiple CPU cores (if available)
+NODE_OPTIONS="--max-old-space-size=4096" npm run build
+```
+
+## Laravel Optimization
+
+### Clear All Caches (First)
+
+Before applying optimizations, clear all existing caches:
+
+```bash
+php artisan optimize:clear
+```
+
+This runs:
+- `php artisan config:clear`
+- `php artisan route:clear`
+- `php artisan view:clear`
+- `php artisan cache:clear`
+- `php artisan event:clear`
+
+### Configuration Caching
+
+<Note>
+  Configuration caching combines all config files into a single cached file for faster loading.
+</Note>
+
+```bash
+php artisan config:cache
+```
+
+**What it does:**
+- Merges all files in `config/` directory
+- Creates `bootstrap/cache/config.php`
+- Prevents runtime config file parsing
+
+**Important:**
+- After changing `.env` or config files, run `php artisan config:cache` again
+- Or use `php artisan config:clear` during development
+
+<Warning>
+  When configuration is cached, changes to `.env` will NOT take effect until you run `php artisan config:cache` again.
+</Warning>
+
+### Route Caching
+
+<Note>
+  Route caching pre-compiles all routes into a single file for faster route registration.
+</Note>
+
+```bash
+php artisan route:cache
+```
+
+**What it does:**
+- Compiles all routes from `routes/` directory
+- Creates `bootstrap/cache/routes-v7.php`
+- Eliminates route file parsing on each request
+
+**Important:**
+- After changing routes, run `php artisan route:cache` again
+- Cannot use closures in route files when cached (use controller methods)
+
+### View Caching
+
+<Note>
+  View caching pre-compiles all Blade templates to PHP for faster rendering.
+</Note>
+
+```bash
+php artisan view:cache
+```
+
+**What it does:**
+- Compiles all Blade templates in `resources/views/`
+- Creates compiled PHP files in `storage/framework/views/`
+- Eliminates template compilation on first access
+
+**Important:**
+- Views are automatically recompiled when changed (even with cache)
+- Primarily useful for reducing first-access latency
+
+### Event Caching
+
+```bash
+php artisan event:cache
+```
+
+Caches event-to-listener mappings for faster event discovery.
+
+## Complete Optimization Script
+
+### First-Time Deployment
+
+```bash
+#!/bin/bash
+set -e
+
+echo "Installing dependencies..."
+composer install --no-dev --optimize-autoloader
+npm ci
+
+echo "Building frontend assets..."
+npm run build
+
+echo "Creating storage link..."
+php artisan storage:link
+
+echo "Running migrations..."
+php artisan migrate --force
+
+echo "Seeding database..."
+php artisan db:seed --force
+
+echo "Optimizing application..."
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan event:cache
+
+echo "Deployment complete!"
+```
+
+### Update Deployment
+
+```bash
+#!/bin/bash
+set -e
+
+echo "Installing dependencies..."
+composer install --no-dev --optimize-autoloader
+npm ci
+
+echo "Building frontend assets..."
+npm run build
+
+echo "Running migrations..."
+php artisan migrate --force
+
+echo "Clearing and rebuilding caches..."
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan event:cache
+
+echo "Update complete!"
+```
+
+## Database Optimization
+
+### Connection Pooling
+
+For high-traffic applications, consider connection pooling:
+
+**.env:**
+```bash
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=bitacora_prod
+DB_USERNAME=bitacora_user
+DB_PASSWORD=secure_password
+
+# Connection pool settings (optional)
+DB_POOL_MIN=2
+DB_POOL_MAX=10
+```
+
+### Query Optimization
+
+<Steps>
+  <Step title="Enable query logging (development only)">
+    ```bash
+    DB_LOG_QUERIES=true
+    ```
+    
+    Monitor `storage/logs/laravel.log` for slow queries.
+  </Step>
+  
+  <Step title="Index optimization">
+    The migrations include necessary indexes. If you notice slow queries:
+    
+    ```sql
+    EXPLAIN SELECT * FROM entradas_bitacora WHERE publicada = 1;
+    ```
+    
+    Add indexes as needed based on query patterns.
+  </Step>
+</Steps>
+
+## Caching Strategies
+
+### Application Cache
+
+**File-based cache (single server):**
+```bash
+CACHE_DRIVER=file
+```
+
+**Redis cache (recommended for production):**
+```bash
+CACHE_DRIVER=redis
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
+REDIS_PASSWORD=null
+```
+
+**Memcached cache:**
+```bash
+CACHE_DRIVER=memcached
+MEMCACHED_HOST=127.0.0.1
+```
+
+### Session Storage
+
+**File-based sessions (single server):**
+```bash
+SESSION_DRIVER=file
+```
+
+**Redis sessions (multi-server/load balanced):**
+```bash
+SESSION_DRIVER=redis
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
+```
+
+**Database sessions:**
+```bash
+SESSION_DRIVER=database
+```
+
+<Note>
+  For load-balanced deployments, use `redis` or `database` session drivers. File-based sessions don't work across multiple servers.
+</Note>
+
+## PHP-FPM Optimization
+
+### Pool Configuration
+
+Edit `/etc/php/8.1/fpm/pool.d/www.conf`:
+
+```ini
+[www]
+user = www-data
+group = www-data
+
+listen = /run/php/php8.1-fpm.sock
+listen.owner = www-data
+listen.group = www-data
+
+; Process manager settings
+pm = dynamic
+pm.max_children = 50
+pm.start_servers = 10
+pm.min_spare_servers = 5
+pm.max_spare_servers = 20
+pm.max_requests = 500
+
+; Performance tuning
+request_terminate_timeout = 60
+rlimit_files = 4096
+```
+
+**Adjust based on server resources:**
+- `pm.max_children`: Max processes (RAM / 50MB)
+- `pm.start_servers`: Initial processes
+- `pm.min_spare_servers`: Minimum idle processes
+- `pm.max_spare_servers`: Maximum idle processes
+
+Restart PHP-FPM after changes:
+```bash
+sudo systemctl restart php8.1-fpm
+```
+
+## OPcache Configuration
+
+### Enable OPcache
+
+Edit `/etc/php/8.1/fpm/conf.d/10-opcache.ini`:
+
+```ini
+[opcache]
+opcache.enable=1
+opcache.enable_cli=1
+opcache.memory_consumption=256
+opcache.interned_strings_buffer=16
+opcache.max_accelerated_files=10000
+opcache.revalidate_freq=2
+opcache.fast_shutdown=1
+
+; Production settings
+opcache.validate_timestamps=0
+```
+
+<Warning>
+  With `opcache.validate_timestamps=0`, PHP won't check for file changes. After deploying code updates, reload PHP-FPM:
+  
+  ```bash
+  sudo systemctl reload php8.1-fpm
+  ```
+</Warning>
+
+Restart PHP-FPM:
+```bash
+sudo systemctl restart php8.1-fpm
+```
+
+## Web Server Optimization
+
+### Nginx
+
+**Enable Gzip compression** (`/etc/nginx/nginx.conf`):
+
+```nginx
+http {
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_types text/plain text/css text/xml text/javascript
+               application/json application/javascript application/xml+rss
+               application/rss+xml font/truetype font/opentype
+               application/vnd.ms-fontobject image/svg+xml;
+}
+```
+
+**Browser caching** (in server block):
+
+```nginx
+location ~* \.(jpg|jpeg|png|gif|ico|css|js|svg|woff|woff2|ttf|eot)$ {
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+```
+
+### Apache
+
+**Enable mod_deflate** (`.htaccess` or VirtualHost):
+
+```apache
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json
+</IfModule>
+```
+
+**Browser caching**:
+
+```apache
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/jpg "access plus 1 year"
+    ExpiresByType image/jpeg "access plus 1 year"
+    ExpiresByType image/gif "access plus 1 year"
+    ExpiresByType image/png "access plus 1 year"
+    ExpiresByType image/svg+xml "access plus 1 year"
+    ExpiresByType text/css "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    ExpiresByType font/ttf "access plus 1 year"
+    ExpiresByType font/woff "access plus 1 year"
+    ExpiresByType font/woff2 "access plus 1 year"
+</IfModule>
+```
+
+## Performance Monitoring
+
+### Laravel Telescope (Development Only)
+
+<Warning>
+  Do NOT enable Telescope in production. It has significant performance overhead.
+</Warning>
+
+### Application Performance Monitoring (APM)
+
+Consider using:
+- **New Relic** - Full-stack monitoring
+- **Blackfire** - PHP profiling
+- **Scout APM** - Application performance monitoring
+
+### Server Monitoring
+
+Monitor key metrics:
+- CPU usage
+- Memory usage
+- Disk I/O
+- Network traffic
+- PHP-FPM pool status
+- MySQL query performance
+
+## Verification
+
+### Test Optimizations
+
+<Steps>
+  <Step title="Verify caches">
+    ```bash
+    ls -lh bootstrap/cache/
+    ```
+    
+    Should show:
+    - `config.php`
+    - `routes-v7.php`
+    - `packages.php`
+    - `services.php`
+  </Step>
+  
+  <Step title="Test application performance">
+    ```bash
+    curl -w "@-" -o /dev/null -s https://your-domain.com << 'EOF'
+    time_namelookup:  %{time_namelookup}s
+    time_connect:     %{time_connect}s
+    time_appconnect:  %{time_appconnect}s
+    time_pretransfer: %{time_pretransfer}s
+    time_redirect:    %{time_redirect}s
+    time_starttransfer: %{time_starttransfer}s
+    ----------
+    time_total:       %{time_total}s
+    EOF
+    ```
+  </Step>
+  
+  <Step title="Check OPcache status">
+    Create a temporary PHP file:
+    
+    ```php
+    <?php
+    phpinfo();
+    ```
+    
+    Access via browser and search for "opcache" section.
+    
+    **Delete this file after verification!**
+  </Step>
+</Steps>
+
+## Performance Checklist
+
+- [ ] Dependencies installed with `--no-dev --optimize-autoloader`
+- [ ] Frontend built with `npm run build`
+- [ ] Configuration cached (`php artisan config:cache`)
+- [ ] Routes cached (`php artisan route:cache`)
+- [ ] Views cached (`php artisan view:cache`)
+- [ ] Events cached (`php artisan event:cache`)
+- [ ] OPcache enabled and configured
+- [ ] PHP-FPM pool tuned
+- [ ] Web server compression enabled
+- [ ] Browser caching configured
+- [ ] Redis/Memcached configured (if using)
+- [ ] Database indexes optimized
+- [ ] Application tested and responsive
+
+## Next Steps
+
+<Card title="Updates and Maintenance" icon="arrows-rotate" href="/deployment/updates">
+  Learn how to update the application safely
+</Card>

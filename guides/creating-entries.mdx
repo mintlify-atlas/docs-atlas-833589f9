@@ -1,0 +1,335 @@
+---
+title: 'Creating Entries'
+description: 'Step-by-step guide to creating and publishing operational log entries'
+icon: 'file-pen'
+---
+
+Bitácora Operativa entries document operational events, maintenance activities, and inventory changes. This guide walks you through the complete entry creation workflow.
+
+## Entry Creation Workflow
+
+<Steps>
+  <Step title="Navigate to Create Entry">
+    Click **Nueva Entrada** from the Operations menu or dashboard to open the entry creation form.
+
+    The form is divided into two main sections:
+    - **Left column**: General data, references, inventory, and description editor
+    - **Right column**: Classification, location, equipment, and PM-like fields
+  </Step>
+
+  <Step title="Fill General Information">
+    Provide basic event details:
+
+    ```typescript
+    // EntradaBitacora.php:12-32
+    protected $fillable = [
+        'titulo',           // Brief summary
+        'fecha_inicio',     // Event start (datetime)
+        'fecha_fin',        // Event end (datetime, optional)
+        // ... other fields
+    ];
+    ```
+
+    - **Title**: Brief summary of the event (e.g., "Service degradation on Link 123")
+    - **Start Date/Time**: When the event began
+    - **End Date/Time**: When the event concluded (optional for ongoing events)
+
+    <Note>
+      Dates are split into separate date and time inputs for better UX. They merge into `datetime-local` format before submission (EntradaCreateView.vue:799-853).
+    </Note>
+  </Step>
+
+  <Step title="Add External System References">
+    Link to external ticketing or monitoring systems:
+
+    **How it works** (EntradaCreateView.vue:138-198):
+    1. Select external system from dropdown (e.g., RNFO, ServiceNow, etc.)
+    2. Enter ticket/incident ID following the system's regex pattern
+    3. Click **Agregar** to add the reference
+    4. Multiple references can be added to a single entry
+
+    ```php
+    // ReferenciaExterna model tracks:
+    // - sistema_id: Foreign key to SistemaExterno
+    // - externo_id: Ticket/incident ID (validated against patron_regex)
+    // - entrada_id: Link to this entry
+    ```
+
+    <Warning>
+      Each external system has a regex validation pattern. Invalid IDs will show an error before allowing addition.
+    </Warning>
+  </Step>
+
+  <Step title="Link Inventory Elements">
+    Associate NMS/EMS inventory elements affected by this event:
+
+    **Search & Filter** (EntradaCreateView.vue:200-330):
+    - Search by code, name, or type
+    - Filter by element type: Nodo, Enlace, Túnel, Servicio
+    - View network and type information in the table
+
+    **Adding Elements**:
+    1. Browse paginated inventory list
+    2. Click **Agregar** on each affected element
+    3. Selected elements show as tags below the table
+    4. Hover over tags to see extension data (for supported types)
+
+    ```typescript
+    // Selected elements sync via many-to-many:
+    // inv_entrada_elementos_red pivot table
+    form.inv_elementos = [1, 5, 12]; // Element IDs
+    ```
+  </Step>
+
+  <Step title="Set Technical Classification">
+    Define the event's technical categorization:
+
+    **Required Fields** (EntradaCreateView.vue:350-435):
+    - **Criterio Temático**: Topic/theme (e.g., Connectivity, Power, Maintenance)
+    - **Nivel de Impacto**: Impact level (e.g., Critical, Major, Minor, No Impact)
+    - **Tipo de registro**: Entry type:
+      - **Operativo**: Operational events, failures, activities
+      - **Inventario**: Inventory changes (alta/baja/cambio)
+
+    **Conditional Fields**:
+    - If impact is NOT "Sin Impacto", select **Evento detectado**:
+      - **FALLA**: Service interruption or unavailability
+      - **ANOMALÍA**: Irregular condition without total failure
+    - If type is **Inventario**, select **Acción de inventario**: Alta, Baja, Cambio
+
+    <Accordion title="Impact Detection Logic">
+      ```javascript
+      // EntradaCreateView.vue:385-403
+      const eventoRequerido = computed(() => {
+        return form.entrada_impacto_id && !isSinImpacto.value;
+      });
+
+      const isSinImpacto = computed(() => {
+        const impacto = impactos.value.find(
+          (item) => item.id === form.entrada_impacto_id
+        );
+        return impacto?.nombre?.toLowerCase().includes('sin impacto');
+      });
+      ```
+    </Accordion>
+  </Step>
+
+  <Step title="Select Location and Equipment">
+    Choose between SAP-like hierarchical location or manual entry:
+
+    ### SAP-Like Mode (EntradaCreateView.vue:456-616)
+
+    **Hierarchical Location Selection**:
+    1. Select **Nivel 1** (triggers load of level 2 options)
+    2. Optionally filter by **Nivel 2** and **Nivel 3**
+    3. Use search field to find specific locations
+    4. Select from filtered location dropdown
+    5. View location code breakdown with tooltip
+
+    **Equipment Selection**:
+    1. Search by equipment code or name
+    2. OR filter by selected location (shows only equipment at that location)
+    3. Select equipment from dropdown
+    4. Click **Agregar equipo** to add to entry
+    5. Multiple equipment can be linked
+
+    ```php
+    // EntradaBitacora.php:91-109
+    public function ubicaciones() {
+        return $this->belongsToMany(DmUbicacionTecnica::class, ...);
+    }
+    public function equipos() {
+        return $this->belongsToMany(DmEquipo::class, ...);
+    }
+    ```
+
+    ### Manual Mode (EntradaCreateView.vue:618-637)
+
+    Enter free-text location and equipment:
+    - **Ubicación manual**: e.g., "Torre 12, sitio remoto"
+    - **Equipo manual**: e.g., "Radio X, router Y"
+
+    <Note>
+      The system uses either SAP-like structured data OR manual fields, not both. Manual mode is useful for locations/equipment not yet in the SAP catalog.
+    </Note>
+  </Step>
+
+  <Step title="Set PM Order and Activity">
+    Configure SAP-like maintenance classification (EntradaCreateView.vue:640-679):
+
+    **Clase de Orden** (Order Class):
+    - Defines the type of maintenance order
+    - Only active order classes are shown
+
+    **Clase de Actividad** (Activity Class):
+    - Filtered based on selected Order Class
+    - Uses PM matrix to validate combinations
+
+    ```php
+    // EntradaController.php:472-485
+    private function pmCombinacionValida($ordenId, $actividadId): bool {
+        if (!$ordenId || !$actividadId) return true;
+        return PmMatrizOrdenActividad::where('pm_clase_orden_id', $ordenId)
+            ->where('pm_clase_actividad_id', $actividadId)
+            ->exists();
+    }
+    ```
+
+    <Warning>
+      Invalid Order/Activity combinations will be rejected on save with error: "Combinacion PM invalida".
+    </Warning>
+  </Step>
+
+  <Step title="Write Entry Description">
+    Use the WYSIWYG editor to compose the detailed description:
+
+    **Editor Features** (EntradaCreateView.vue:684-761):
+    - **Rich Text Formatting**: Bold, italic, bullet lists, numbered lists
+    - **Image Upload**: Click image icon or paste from clipboard
+      - Automatically converts all images to PNG
+      - Resizes if exceeds max dimensions (default 1920x1080)
+      - Max file size configurable (default 2MB)
+    - **File Attachments**: Upload PDF, DOC, DOCX, XLS, XLSX
+      - Max attachments per entry configurable (default 15)
+      - Max file size configurable (default 5MB)
+      - Allowed types managed in system config
+
+    **Image Processing** (AdjuntoController.php:80-144):
+    ```php
+    private function guardarImagen($file, $usuarioId, $entradaId): Adjunto {
+        // 1. Validate size
+        if ($file->getSize() > $maxBytes) abort(422);
+        
+        // 2. Create image from any format
+        $image = imagecreatefromstring($binary);
+        
+        // 3. Resize if needed
+        if ($origW > $maxW || $origH > $maxH) {
+            $resized = imagecreatetruecolor($targetW, $targetH);
+            imagecopyresampled(...);
+        }
+        
+        // 4. Convert to PNG
+        imagepng($image, null, $compression);
+        
+        // 5. Save to storage/public/adjuntos/imagenes/{year}/{month}/
+        Storage::disk('public')->put($path, $pngBinary);
+    }
+    ```
+
+    <Accordion title="Attachment Lifecycle">
+      **Temporary Attachments**:
+      - When uploaded, `entrada_id` is NULL
+      - Linked to `usuario_id` only
+      - Cleanup job removes temporaries after 24 hours (CleanupAdjuntosTemporales.php)
+
+      **Associated Attachments**:
+      - When entry is saved, attachment IDs passed in `form.adjuntos[]`
+      - Controller updates: `Adjunto::whereIn('id', $ids)->update(['entrada_id' => $entradaId])`
+      - Now protected from cleanup
+    </Accordion>
+  </Step>
+
+  <Step title="Review Technical Summary">
+    The **Resumen técnico** field is auto-generated and read-only:
+
+    ```php
+    // EntradaController.php:360-361, 430-431
+    $entrada->resumen_tecnico = ResumenTecnicoBuilder::build($entrada->refresh());
+    $entrada->save();
+    ```
+
+    Includes:
+    - External system references
+    - Inventory elements (network, type, code, name)
+    - Technical classification
+    - Equipment and locations
+    - PM order/activity classification
+  </Step>
+
+  <Step title="Save as Draft or Publish">
+    Two save options (EntradaCreateView.vue:28-53):
+
+    **Save Draft** (`guardarEntrada(false)`):
+    - Sets `publicado = 0`
+    - Entry only visible to admins and operators
+    - `publicado_at` remains NULL
+
+    **Publish** (`guardarEntrada(true)`):
+    - Sets `publicado = 1`
+    - Sets `publicado_at` to current timestamp (first time only)
+    - Entry visible on public timeline (if `bitacora_publica = true`)
+
+    ```php
+    // EntradaController.php:445-458
+    public function publicar(EntradaBitacora $entrada) {
+        if ($entrada->publicado_at === null) {
+            $entrada->publicado_at = now();
+        }
+        $entrada->publicado = 1;
+        $entrada->save();
+    }
+    ```
+
+    **Unpublish** (edit mode only):
+    - Button appears for published entries: **Pasar a borrador**
+    - Sets `publicado = 0`
+    - Does NOT clear `publicado_at` (preserves publish history)
+  </Step>
+</Steps>
+
+## Entry States
+
+| State | publicado | publicado_at | Visibility |
+|-------|-----------|--------------|------------|
+| Draft | 0 | NULL | Admins, Operators, Entry author |
+| Published | 1 | timestamp | Public (if bitacora_publica=true) + authenticated users |
+| Unpublished | 0 | timestamp | Admins, Operators, Entry author |
+
+## Permissions
+
+```php
+// EntradaController.php
+public function store(StoreEntradaRequest $request) {
+    $this->authorize('create', EntradaBitacora::class);
+    // ...
+}
+
+public function update(UpdateEntradaRequest $request, EntradaBitacora $entrada) {
+    $this->authorize('update', $entrada);
+    // ...
+}
+
+public function publicar(EntradaBitacora $entrada) {
+    $this->authorize('publish', $entrada);
+    // ...
+}
+```
+
+**Role-based access** (User.php uses Spatie permissions):
+- **Administrador**: Full CRUD, publish/unpublish all entries
+- **Operador**: CRUD own entries, publish/unpublish own entries
+- **Invitado**: Read published entries only
+
+## Validation
+
+Key validation rules enforced:
+- **Title**: Required
+- **Start date**: Required
+- **Criterio**: Required (entrada_criterio_id)
+- **Impacto**: Required (entrada_impacto_id)
+- **Tipo de registro**: Required (operativo or inventario)
+- **PM combination**: Validated against matrix if both orden and actividad provided
+- **Event type**: Required if impact is NOT "Sin Impacto"
+- **Inventory action**: Required if tipo_registro is "inventario"
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Managing Attachments" icon="paperclip" href="/guides/managing-attachments">
+    Learn about image processing, file uploads, and cleanup
+  </Card>
+  <Card title="Roles & Permissions" icon="shield" href="/guides/roles-permissions">
+    Configure user access and entry visibility
+  </Card>
+</CardGroup>

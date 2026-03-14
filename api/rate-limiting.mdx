@@ -1,0 +1,222 @@
+---
+title: 'Rate Limiting'
+description: 'API request throttling and rate limits'
+---
+
+## Overview
+
+Bitácora Operativa implements rate limiting to protect the API from abuse and ensure fair usage. Rate limits are configurable and can be enabled or disabled based on environment.
+
+## Configuration
+
+Rate limiting is configured via environment variables in `.env`:
+
+### API Rate Limits
+
+```bash
+# Enable/disable API rate limiting
+RATE_LIMIT_API_ENABLED=true
+
+# Maximum requests allowed per time window
+RATE_LIMIT_API_MAX_ATTEMPTS=6000
+
+# Time window in minutes
+RATE_LIMIT_API_DECAY_MINUTES=1
+```
+
+**Default**: 6000 requests per minute
+
+### Login Rate Limits
+
+```bash
+# Enable/disable login rate limiting
+RATE_LIMIT_LOGIN_ENABLED=true
+
+# Maximum login attempts allowed per time window
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+
+# Time window in seconds
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+
+**Default**: 50 login attempts per 60 seconds
+
+## Rate Limit Headers
+
+When rate limiting is enabled, API responses include the following headers:
+
+```http
+X-RateLimit-Limit: 6000
+X-RateLimit-Remaining: 5999
+X-RateLimit-Reset: 1710425460
+```
+
+| Header | Description |
+|--------|-------------|
+| `X-RateLimit-Limit` | Maximum requests allowed in the time window |
+| `X-RateLimit-Remaining` | Number of requests remaining in current window |
+| `X-RateLimit-Reset` | Unix timestamp when the rate limit resets |
+
+## 429 Too Many Requests
+
+When the rate limit is exceeded, the API returns:
+
+**HTTP Status**: `429 Too Many Requests`
+
+```json
+{
+  "message": "Too Many Requests"
+}
+```
+
+**Response Headers**:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 60
+X-RateLimit-Limit: 6000
+X-RateLimit-Remaining: 0
+X-RateLimit-Reset: 1710425460
+```
+
+The `Retry-After` header indicates how many seconds to wait before making another request.
+
+## Rate Limit Scopes
+
+### API Endpoints
+
+All `/api/v1/*` endpoints are subject to the API rate limit. This applies to:
+
+- Public endpoints (catalog queries, published entries)
+- Authenticated endpoints (entry management, user operations)
+- Admin endpoints (system configuration)
+
+### Login Endpoint
+
+The `/login` endpoint has a separate, more restrictive rate limit to prevent brute-force attacks:
+
+- **Scope**: Per IP address
+- **Default**: 50 attempts per 60 seconds
+- **Purpose**: Prevent credential stuffing and brute-force attacks
+
+## Best Practices
+
+### Monitor Rate Limit Headers
+
+Always check the `X-RateLimit-Remaining` header to avoid hitting the limit:
+
+```javascript
+const response = await fetch('/api/v1/entradas');
+const remaining = response.headers.get('X-RateLimit-Remaining');
+
+if (remaining < 100) {
+  console.warn('Approaching rate limit:', remaining, 'requests remaining');
+}
+```
+
+### Implement Backoff Strategy
+
+When receiving a `429` response, implement exponential backoff:
+
+```javascript
+async function fetchWithRetry(url, maxRetries = 3) {
+  for (let i = 0; i < maxRetries; i++) {
+    const response = await fetch(url);
+    
+    if (response.status !== 429) {
+      return response;
+    }
+    
+    const retryAfter = response.headers.get('Retry-After');
+    const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : Math.pow(2, i) * 1000;
+    
+    await new Promise(resolve => setTimeout(resolve, waitTime));
+  }
+  
+  throw new Error('Max retries exceeded');
+}
+```
+
+### Batch Requests
+
+When possible, use filtering and pagination to reduce the number of requests:
+
+```bash
+# Instead of multiple requests
+curl /api/v1/entradas/1
+curl /api/v1/entradas/2
+curl /api/v1/entradas/3
+
+# Use a single filtered request
+curl "/api/v1/entradas?desde=2026-03-01&hasta=2026-03-14&per_page=50"
+```
+
+### Cache Responses
+
+Cache static or infrequently changing data (catalogs, system configuration):
+
+```javascript
+const cache = new Map();
+
+async function getCriterios() {
+  if (cache.has('criterios')) {
+    return cache.get('criterios');
+  }
+  
+  const response = await fetch('/api/v1/catalogos/criterios');
+  const data = await response.json();
+  
+  cache.set('criterios', data);
+  return data;
+}
+```
+
+## Development vs Production
+
+It's common to disable rate limiting in development:
+
+**Development** (`.env.local`):
+```bash
+RATE_LIMIT_API_ENABLED=false
+RATE_LIMIT_LOGIN_ENABLED=false
+```
+
+**Production** (`.env.production`):
+```bash
+RATE_LIMIT_API_ENABLED=true
+RATE_LIMIT_API_MAX_ATTEMPTS=6000
+RATE_LIMIT_API_DECAY_MINUTES=1
+
+RATE_LIMIT_LOGIN_ENABLED=true
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=50
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+
+## Adjusting Rate Limits
+
+Rate limits can be adjusted based on your infrastructure and usage patterns:
+
+### High Traffic Applications
+
+```bash
+RATE_LIMIT_API_MAX_ATTEMPTS=10000
+RATE_LIMIT_API_DECAY_MINUTES=1
+```
+
+### Security-Focused Deployments
+
+```bash
+RATE_LIMIT_LOGIN_MAX_ATTEMPTS=10
+RATE_LIMIT_LOGIN_DECAY_SECONDS=60
+```
+
+### Shared Hosting
+
+```bash
+RATE_LIMIT_API_MAX_ATTEMPTS=1000
+RATE_LIMIT_API_DECAY_MINUTES=1
+```
+
+<Warning>
+  Changing rate limits requires restarting the application to take effect.
+</Warning>

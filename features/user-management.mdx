@@ -1,0 +1,627 @@
+---
+title: 'User Management'
+description: 'Role-based access control using Spatie permissions package'
+---
+
+## Overview
+
+Bitácora Operativa uses Laravel's authentication with Spatie's Permission package for role-based access control. The system supports multiple roles with different permission levels.
+
+<CardGroup cols={2}>
+  <Card title="Role-Based Access" icon="user-shield">
+    Administrador, Operador, and Invitado roles
+  </Card>
+  <Card title="Spatie Permissions" icon="key">
+    Industry-standard Laravel permissions
+  </Card>
+  <Card title="User Configuration" icon="sliders">
+    Per-user preferences and settings
+  </Card>
+  <Card title="Password Management" icon="lock">
+    Secure password hashing and updates
+  </Card>
+</CardGroup>
+
+## User Model
+
+The User model extends Laravel's Authenticatable and integrates Spatie traits:
+
+```php
+// From app/Models/User.php
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Traits\HasRoles;
+
+class User extends Authenticatable
+{
+    use HasApiTokens, HasFactory, Notifiable, HasRoles;
+
+    protected $table = 'usuarios';
+
+    protected $fillable = [
+        'nombre',          // Full name
+        'correo',          // Email address
+        'password',        // Hashed password
+        'activo',          // Active flag
+        'rpe',             // Employee number (RPE)
+        'rtt',             // Technical staff number (RTT)
+        'estatus_actual',  // Current status
+    ];
+
+    protected $hidden = [
+        'password',
+    ];
+
+    protected $casts = [
+        'password' => 'hashed',
+    ];
+}
+```
+
+### Database Schema
+
+```sql
+-- From database/migrations/001_create_usuarios_table.php
+CREATE TABLE usuarios (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    nombre VARCHAR(255) NOT NULL,
+    correo VARCHAR(255) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    activo TINYINT DEFAULT 1,
+    rpe VARCHAR(20),
+    rtt VARCHAR(20),
+    estatus_actual VARCHAR(50),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_correo (correo),
+    INDEX idx_activo (activo)
+);
+```
+
+### User Relationships
+
+```php
+public function configuraciones()
+{
+    return $this->hasMany(ConfiguracionUsuario::class, 'usuario_id');
+}
+
+public function entradas()
+{
+    return $this->hasMany(EntradaBitacora::class, 'usuario_id');
+}
+
+public function adjuntos()
+{
+    return $this->hasMany(Adjunto::class, 'usuario_id');
+}
+
+public function importacionesRed()
+{
+    return $this->hasMany(InvImportacionRed::class, 'usuario_id');
+}
+```
+
+## Roles
+
+The system defines three primary roles:
+
+### Administrador (Administrator)
+
+- Full system access
+- User management
+- System configuration
+- View and edit all entries
+- Manage PM matrix
+- Import data
+- Publish/unpublish entries
+
+### Operador (Operator)
+
+- Create and edit own entries
+- Publish own entries
+- View all published entries
+- View own drafts
+- Limited administrative access
+
+### Invitado (Guest)
+
+- View published entries only
+- Read-only access
+- No creation or editing
+
+## Spatie Permission Tables
+
+Spatie uses several tables for role management:
+
+```sql
+-- From database/migrations/002_create_spatie_permission_tables.php
+
+CREATE TABLE permissions (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    name VARCHAR(255),
+    guard_name VARCHAR(255),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    UNIQUE KEY (name, guard_name)
+);
+
+CREATE TABLE roles (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    name VARCHAR(255),
+    guard_name VARCHAR(255),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    UNIQUE KEY (name, guard_name)
+);
+
+CREATE TABLE model_has_roles (
+    role_id BIGINT UNSIGNED,
+    model_type VARCHAR(255),
+    model_id BIGINT UNSIGNED,
+    
+    PRIMARY KEY (role_id, model_id, model_type),
+    INDEX (model_id, model_type),
+    
+    FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE model_has_permissions (
+    permission_id BIGINT UNSIGNED,
+    model_type VARCHAR(255),
+    model_id BIGINT UNSIGNED,
+    
+    PRIMARY KEY (permission_id, model_id, model_type),
+    INDEX (model_id, model_type),
+    
+    FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE role_has_permissions (
+    permission_id BIGINT UNSIGNED,
+    role_id BIGINT UNSIGNED,
+    
+    PRIMARY KEY (permission_id, role_id),
+    
+    FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE,
+    FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE
+);
+```
+
+## User Management Controller
+
+```php
+// From app/Http/Controllers/Api/Admin/UserController.php
+
+class UserController extends Controller
+{
+    public function index()
+    {
+        return UserResource::collection(
+            User::with('roles')
+                ->withCount(['entradas', 'adjuntos', 'importacionesRed', 'configuraciones'])
+                ->orderBy('nombre')
+                ->get()
+        );
+    }
+
+    public function store(StoreUserRequest $request)
+    {
+        $data = $request->validated();
+        $roles = $data['roles'] ?? [];
+        unset($data['roles']);
+
+        $data['password'] = Hash::make($data['password']);
+
+        $user = User::create($data);
+
+        if (!empty($roles)) {
+            $user->syncRoles($roles);
+        }
+
+        return new UserResource($user->load('roles'));
+    }
+
+    public function update(UpdateUserRequest $request, User $user)
+    {
+        $data = $request->validated();
+        $roles = $data['roles'] ?? null;
+        unset($data['roles']);
+
+        // Validate admin count before changes
+        $currentRoles = $user->roles->pluck('name')->toArray();
+        $targetRoles = is_array($roles) ? $roles : $currentRoles;
+        $willBeAdmin = in_array('administrador', $targetRoles, true);
+        $willBeActive = array_key_exists('activo', $data) ? (bool) $data['activo'] : (bool) $user->activo;
+
+        $isCurrentActiveAdmin = $user->hasRole('administrador') && $user->activo;
+        if ($isCurrentActiveAdmin && (!$willBeAdmin || !$willBeActive) && 
+            $this->activeAdminCountExcluding($user->id) === 0) {
+            return response()->json(['message' => 'Debe existir al menos un administrador activo.'], 422);
+        }
+
+        if (!empty($data['password'])) {
+            $data['password'] = Hash::make($data['password']);
+        } else {
+            unset($data['password']);
+        }
+
+        $user->fill($data)->save();
+
+        if (is_array($roles)) {
+            $user->syncRoles($roles);
+        }
+
+        return new UserResource($user->load('roles'));
+    }
+}
+```
+
+## Role Checking
+
+### In Controllers
+
+```php
+// Check single role
+if ($user->hasRole('administrador')) {
+    // Admin-only logic
+}
+
+// Check any of multiple roles
+if ($user->hasAnyRole(['administrador', 'operador'])) {
+    // Admin or operator logic
+}
+
+// Check all roles
+if ($user->hasAllRoles(['administrador', 'operador'])) {
+    // Has both roles
+}
+```
+
+### In Policies
+
+```php
+// From app/Policies/EntradaBitacoraPolicy.php
+
+public function update(User $user, EntradaBitacora $entrada)
+{
+    // Admins can edit any entry
+    if ($user->hasRole('administrador')) {
+        return true;
+    }
+    
+    // Operators can edit their own entries
+    if ($user->hasRole('operador') && $entrada->usuario_id === $user->id) {
+        return true;
+    }
+    
+    return false;
+}
+
+public function publish(User $user, EntradaBitacora $entrada)
+{
+    // Only admins and operators can publish
+    return $user->hasAnyRole(['administrador', 'operador']);
+}
+```
+
+### In Blade/Vue
+
+```php
+@role('administrador')
+    <!-- Admin-only content -->
+@endrole
+
+@hasanyrole('administrador|operador')
+    <!-- Admin or operator content -->
+@endhasanyrole
+```
+
+## Password Management
+
+### Creating Users
+
+```php
+$user = User::create([
+    'nombre' => 'John Doe',
+    'correo' => 'john@example.com',
+    'password' => Hash::make('secret'),  // Always hash passwords
+    'activo' => true,
+]);
+
+$user->assignRole('operador');
+```
+
+### Updating Passwords
+
+```php
+// From UserController.php:70
+if (!empty($data['password'])) {
+    $data['password'] = Hash::make($data['password']);
+} else {
+    unset($data['password']);  // Don't update if empty
+}
+```
+
+### Password Reset
+
+Laravel's built-in password reset functionality is available:
+
+```php
+use Illuminate\Support\Facades\Password;
+
+// Send password reset link
+Password::sendResetLink(
+    $request->only('correo')
+);
+
+// Reset password
+Password::reset(
+    $credentials,
+    function ($user, $password) {
+        $user->password = Hash::make($password);
+        $user->save();
+    }
+);
+```
+
+## User Configuration
+
+Users can have custom configuration preferences:
+
+```php
+// From app/Models/ConfiguracionUsuario.php
+class ConfiguracionUsuario extends Model
+{
+    protected $table = 'configuracion_usuario';
+    
+    protected $fillable = [
+        'usuario_id',
+        'clave',       // Configuration key
+        'valor',       // Configuration value (JSON)
+    ];
+    
+    protected $casts = [
+        'valor' => 'json',
+    ];
+}
+```
+
+### Example Configurations
+
+```php
+// Set user preference
+ConfiguracionUsuario::updateOrCreate(
+    [
+        'usuario_id' => $user->id,
+        'clave' => 'theme',
+    ],
+    [
+        'valor' => ['mode' => 'dark'],
+    ]
+);
+
+// Get user preference
+$config = ConfiguracionUsuario::where('usuario_id', $user->id)
+    ->where('clave', 'theme')
+    ->value('valor');
+    
+echo $config['mode']; // 'dark'
+```
+
+## Administrator Constraints
+
+The system enforces that at least one active administrator must exist:
+
+```php
+// From UserController.php:18
+private function activeAdminCountExcluding(?int $userId = null): int
+{
+    $query = User::role('administrador')->where('activo', 1);
+    if ($userId) {
+        $query->where('id', '!=', $userId);
+    }
+    return $query->count();
+}
+
+// Check before deactivating or changing role
+if ($isCurrentActiveAdmin && 
+    (!$willBeAdmin || !$willBeActive) && 
+    $this->activeAdminCountExcluding($user->id) === 0) {
+    return response()->json([
+        'message' => 'Debe existir al menos un administrador activo.'
+    ], 422);
+}
+```
+
+<Warning>
+You cannot delete, deactivate, or remove administrator role from the last active administrator.
+</Warning>
+
+## User Deletion Protection
+
+Users with historical data cannot be deleted:
+
+```php
+// From UserController.php:85
+public function destroy(User $user)
+{
+    $isAdmin = $user->hasRole('administrador') && $user->activo;
+    if ($isAdmin && $this->activeAdminCountExcluding($user->id) === 0) {
+        return response()->json([
+            'message' => 'No se puede eliminar el último administrador activo.'
+        ], 422);
+    }
+
+    $enUso = EntradaBitacora::where('usuario_id', $user->id)->exists()
+        || Adjunto::where('usuario_id', $user->id)->exists()
+        || InvImportacionRed::where('usuario_id', $user->id)->exists()
+        || ConfiguracionUsuario::where('usuario_id', $user->id)->exists();
+
+    if ($enUso) {
+        return response()->json([
+            'message' => 'No se puede eliminar porque tiene historial.'
+        ], 422);
+    }
+
+    $user->delete();
+    return response()->noContent();
+}
+```
+
+## Authentication
+
+The system uses Laravel Sanctum for API authentication:
+
+```php
+// From app/Models/User.php
+use Laravel\Sanctum\HasApiTokens;
+
+class User extends Authenticatable
+{
+    use HasApiTokens, HasFactory, Notifiable, HasRoles;
+    // ...
+}
+```
+
+### Login
+
+```php
+// From app/Http/Controllers/Auth/AuthenticatedSessionController.php
+public function store(LoginRequest $request)
+{
+    $request->authenticate();
+    
+    $user = $request->user();
+    $token = $user->createToken('auth-token')->plainTextToken;
+    
+    return response()->json([
+        'user' => new UserResource($user->load('roles')),
+        'token' => $token,
+    ]);
+}
+```
+
+### Logout
+
+```php
+public function destroy(Request $request)
+{
+    $request->user()->currentAccessToken()->delete();
+    
+    return response()->noContent();
+}
+```
+
+## Assigning Roles
+
+### Single Role
+
+```php
+$user->assignRole('operador');
+```
+
+### Multiple Roles
+
+```php
+$user->assignRole(['operador', 'invitado']);
+```
+
+### Sync Roles
+
+```php
+// Replace all roles with new set
+$user->syncRoles(['administrador']);
+```
+
+### Remove Role
+
+```php
+$user->removeRole('operador');
+```
+
+## Querying Users by Role
+
+```php
+// Get all administrators
+$admins = User::role('administrador')->get();
+
+// Get all operators or admins
+$staff = User::role(['administrador', 'operador'])->get();
+
+// Get users without any role
+$noRole = User::doesntHave('roles')->get();
+
+// Get active users with specific role
+$activeOps = User::role('operador')
+    ->where('activo', 1)
+    ->get();
+```
+
+## User Resource
+
+```php
+// From app/Http/Resources/UserResource.php
+class UserResource extends JsonResource
+{
+    public function toArray($request)
+    {
+        return [
+            'id' => $this->id,
+            'nombre' => $this->nombre,
+            'correo' => $this->correo,
+            'activo' => (bool) $this->activo,
+            'rpe' => $this->rpe,
+            'rtt' => $this->rtt,
+            'estatus_actual' => $this->estatus_actual,
+            'roles' => RoleResource::collection($this->whenLoaded('roles')),
+            'entradas_count' => $this->when(
+                $this->relationLoaded('entradas'),
+                $this->entradas_count
+            ),
+            'created_at' => $this->created_at,
+            'updated_at' => $this->updated_at,
+        ];
+    }
+}
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Use Policies for Authorization">
+    Leverage Laravel policies for consistent authorization logic across your application.
+  </Accordion>
+  
+  <Accordion title="Always Hash Passwords">
+    Never store plain text passwords. Use `Hash::make()` when creating or updating passwords.
+  </Accordion>
+  
+  <Accordion title="Maintain Active Admin">
+    The system enforces at least one active admin. Don't try to bypass this protection.
+  </Accordion>
+  
+  <Accordion title="Deactivate Instead of Delete">
+    Instead of deleting users with history, deactivate them to preserve audit trails.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Operational Log" icon="book" href="/features/operational-log">
+    Learn about entry authorization
+  </Card>
+  <Card title="Roles & Permissions" icon="user-shield" href="/guides/roles-permissions">
+    Understand roles and access control
+  </Card>
+  <Card title="Configuration" icon="gear" href="/guides/configuration">
+    User preferences and settings
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/users-roles">
+    View user management API
+  </Card>
+</CardGroup>

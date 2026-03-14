@@ -1,0 +1,526 @@
+---
+title: 'External References'
+description: 'Link operational log entries to external systems with regex validation'
+---
+
+## Overview
+
+External references allow operational log entries to be linked to external ticketing systems, work order systems, and other tools through validated identifiers.
+
+<CardGroup cols={2}>
+  <Card title="Multi-System Support" icon="plug">
+    Connect to multiple external systems simultaneously
+  </Card>
+  <Card title="Regex Validation" icon="check">
+    Validate external IDs using configurable regex patterns
+  </Card>
+  <Card title="Searchable" icon="magnifying-glass">
+    Search log entries by external reference IDs
+  </Card>
+  <Card title="Audit Trail" icon="clock-rotate-left">
+    Track all external system linkages
+  </Card>
+</CardGroup>
+
+## External Systems
+
+Define external systems that can be referenced:
+
+```php
+// From app/Models/SistemaExterno.php
+protected $fillable = [
+    'codigo',          // Unique system code (e.g., "JIRA", "ServiceNow")
+    'nombre',          // Display name
+    'patron_regex',    // Optional regex pattern for ID validation
+    'activo',          // System enabled
+];
+```
+
+### Database Schema
+
+```sql
+-- From database/migrations/012_create_sistemas_externos_tables.php
+CREATE TABLE sistemas_externos (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    codigo VARCHAR(80) UNIQUE,
+    nombre VARCHAR(120),
+    patron_regex VARCHAR(255),
+    activo TINYINT DEFAULT 1,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_activo (activo)
+);
+```
+
+### Example Systems
+
+```json
+[
+  {
+    "codigo": "JIRA",
+    "nombre": "Jira Service Desk",
+    "patron_regex": "^[A-Z]{2,10}-[0-9]{1,6}$"
+  },
+  {
+    "codigo": "SERVICENOW",
+    "nombre": "ServiceNow",
+    "patron_regex": "^INC[0-9]{7}$"
+  },
+  {
+    "codigo": "SAP_PM",
+    "nombre": "SAP Plant Maintenance",
+    "patron_regex": "^[0-9]{8,12}$"
+  },
+  {
+    "codigo": "REMEDY",
+    "nombre": "BMC Remedy",
+    "patron_regex": null
+  }
+]
+```
+
+## External References
+
+Link entries to external system records:
+
+```php
+// From app/Models/ReferenciaExterna.php
+protected $fillable = [
+    'entrada_id',          // Operational log entry ID
+    'sistema_externo_id',  // External system ID
+    'externo_id',          // External record identifier (ticket #, etc.)
+];
+```
+
+### Relationships
+
+```php
+public function entrada()
+{
+    return $this->belongsTo(EntradaBitacora::class, 'entrada_id');
+}
+
+public function sistema()
+{
+    return $this->belongsTo(SistemaExterno::class, 'sistema_externo_id');
+}
+```
+
+### Database Schema
+
+```sql
+CREATE TABLE referencias_externas (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    entrada_id BIGINT UNSIGNED,
+    sistema_externo_id BIGINT UNSIGNED,
+    externo_id VARCHAR(120),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    
+    INDEX idx_entrada (entrada_id),
+    INDEX idx_sistema (sistema_externo_id),
+    UNIQUE KEY unique_ref (entrada_id, sistema_externo_id, externo_id),
+    
+    FOREIGN KEY (entrada_id) 
+        REFERENCES entradas_bitacora(id) 
+        ON DELETE CASCADE,
+    FOREIGN KEY (sistema_externo_id) 
+        REFERENCES sistemas_externos(id) 
+        ON DELETE CASCADE
+);
+```
+
+<Info>
+The unique constraint ensures each entry can only reference a specific external ID once per system.
+</Info>
+
+## Regex Validation
+
+When a system has a `patron_regex` defined, external IDs are validated before being saved.
+
+### Validation Examples
+
+```php
+// Jira pattern: ^[A-Z]{2,10}-[0-9]{1,6}$
+"PROJ-123"      // ✓ Valid
+"SUPPORT-4567"  // ✓ Valid
+"proj-123"      // ✗ Invalid (lowercase)
+"P-1"           // ✗ Invalid (project code too short)
+"PROJ-1234567"  // ✗ Invalid (number too long)
+
+// ServiceNow pattern: ^INC[0-9]{7}$
+"INC0001234"    // ✓ Valid
+"INC1234567"    // ✓ Valid
+"INC123"        // ✗ Invalid (too short)
+"inc0001234"    // ✗ Invalid (lowercase)
+"REQ0001234"    // ✗ Invalid (wrong prefix)
+
+// SAP PM pattern: ^[0-9]{8,12}$
+"12345678"      // ✓ Valid
+"123456789012"  // ✓ Valid
+"1234567"       // ✗ Invalid (too short)
+"1234567890123" // ✗ Invalid (too long)
+```
+
+### Client-Side Validation
+
+```javascript
+// Example Vue.js validation
+function validateExternalId(sistemaExterno, externoId) {
+  if (!sistemaExterno.patron_regex) {
+    return true; // No pattern = no validation
+  }
+  
+  const regex = new RegExp(sistemaExterno.patron_regex);
+  return regex.test(externoId);
+}
+
+// Usage in form
+if (!validateExternalId(selectedSystem, inputValue)) {
+  errors.push(`ID does not match format for ${selectedSystem.nombre}`);
+}
+```
+
+### Server-Side Validation
+
+```php
+// In StoreEntradaRequest or UpdateEntradaRequest
+public function rules()
+{
+    return [
+        'referencias_externas' => ['nullable', 'array'],
+        'referencias_externas.*.sistema_externo_id' => ['required', 'exists:sistemas_externos,id'],
+        'referencias_externas.*.externo_id' => [
+            'required',
+            'string',
+            'max:120',
+            function ($attribute, $value, $fail) {
+                // Get sistema_externo_id from same array index
+                preg_match('/referencias_externas\.(\d+)\.externo_id/', $attribute, $matches);
+                $index = $matches[1];
+                $sistemaId = request()->input("referencias_externas.{$index}.sistema_externo_id");
+                
+                $sistema = SistemaExterno::find($sistemaId);
+                if ($sistema && $sistema->patron_regex) {
+                    if (!preg_match('/' . $sistema->patron_regex . '/', $value)) {
+                        $fail("The external ID does not match the required format for {$sistema->nombre}.");
+                    }
+                }
+            },
+        ],
+    ];
+}
+```
+
+## Adding References to Entries
+
+References can be added when creating or updating entries:
+
+### During Entry Creation
+
+```php
+// Create entry
+$entrada = EntradaBitacora::create($data);
+
+// Add external references
+foreach ($referencias as $ref) {
+    ReferenciaExterna::create([
+        'entrada_id' => $entrada->id,
+        'sistema_externo_id' => $ref['sistema_externo_id'],
+        'externo_id' => $ref['externo_id'],
+    ]);
+}
+```
+
+### During Entry Update
+
+```php
+// From EntradaController.php:415
+if (array_key_exists('referencias_eliminar', $data)) {
+    $ids = collect($data['referencias_eliminar'] ?? [])
+        ->filter()
+        ->map(fn($id) => (int) $id)
+        ->unique()
+        ->values()
+        ->all();
+
+    if (!empty($ids)) {
+        ReferenciaExterna::where('entrada_id', $entrada->id)
+            ->whereIn('id', $ids)
+            ->delete();
+    }
+}
+```
+
+## Searching by External References
+
+Entries can be searched by external reference IDs:
+
+```php
+// From EntradaController.php:67
+if ($request->filled('externo_id')) {
+    $like = '%' . $request->input('externo_id') . '%';
+    $query->whereHas('referenciasExternas', function($q) use ($like) {
+        $q->where('externo_id', 'like', $like);
+    });
+}
+```
+
+### Search Examples
+
+```php
+// Find entry by exact external ID
+$entrada = EntradaBitacora::whereHas('referenciasExternas', function($q) {
+    $q->where('externo_id', 'PROJ-123');
+})->first();
+
+// Find all entries for a specific system
+$entradas = EntradaBitacora::whereHas('referenciasExternas', function($q) use ($sistemaId) {
+    $q->where('sistema_externo_id', $sistemaId);
+})->get();
+
+// Find entries with any Jira reference
+$entradas = EntradaBitacora::whereHas('referenciasExternas.sistema', function($q) {
+    $q->where('codigo', 'JIRA');
+})->get();
+```
+
+## Loading References with Entries
+
+```php
+// From EntradaController.php:314
+$entrada = $entrada->load([
+    'usuario',
+    'criterio',
+    'impacto',
+    'pmClaseOrden',
+    'pmClaseActividad',
+    'eventoDetectado',
+    'adjuntos',
+    'referenciasExternas.sistema',  // Load references with system details
+    // ... other relationships
+]);
+```
+
+### Display in Frontend
+
+```vue
+<template>
+  <div v-if="entrada.referencias_externas.length">
+    <h3>External References</h3>
+    <ul>
+      <li v-for="ref in entrada.referencias_externas" :key="ref.id">
+        <strong>{{ ref.sistema.nombre }}</strong>: 
+        <a :href="buildExternalUrl(ref)" target="_blank">
+          {{ ref.externo_id }}
+        </a>
+      </li>
+    </ul>
+  </div>
+</template>
+
+<script>
+export default {
+  methods: {
+    buildExternalUrl(ref) {
+      // Build URL based on system type
+      const baseUrls = {
+        'JIRA': 'https://jira.company.com/browse/',
+        'SERVICENOW': 'https://company.service-now.com/nav_to.do?uri=incident.do?sysparm_query=number=',
+        'SAP_PM': 'https://sap.company.com/sap/bc/gui/sap/its/webgui?~transaction=IW33&AUFNR='
+      };
+      
+      const baseUrl = baseUrls[ref.sistema.codigo];
+      return baseUrl ? baseUrl + ref.externo_id : '#';
+    }
+  }
+}
+</script>
+```
+
+## Multi-System References
+
+A single entry can reference multiple systems simultaneously:
+
+```php
+$entrada = EntradaBitacora::create([
+    'titulo' => 'Network outage resolved',
+    // ... other fields
+]);
+
+// Link to Jira ticket
+ReferenciaExterna::create([
+    'entrada_id' => $entrada->id,
+    'sistema_externo_id' => $jiraSystem->id,
+    'externo_id' => 'NET-1234',
+]);
+
+// Link to ServiceNow incident
+ReferenciaExterna::create([
+    'entrada_id' => $entrada->id,
+    'sistema_externo_id' => $serviceNowSystem->id,
+    'externo_id' => 'INC0012345',
+]);
+
+// Link to SAP work order
+ReferenciaExterna::create([
+    'entrada_id' => $entrada->id,
+    'sistema_externo_id' => $sapPmSystem->id,
+    'externo_id' => '4000123456',
+]);
+```
+
+## System Management
+
+Administrators can manage external systems:
+
+### Create System
+
+```php
+SistemaExterno::create([
+    'codigo' => 'CUSTOM_SYSTEM',
+    'nombre' => 'Custom Ticketing System',
+    'patron_regex' => '^TKT-[0-9]{6}$',
+    'activo' => true,
+]);
+```
+
+### Update Regex Pattern
+
+```php
+$sistema = SistemaExterno::where('codigo', 'JIRA')->first();
+$sistema->patron_regex = '^[A-Z]{2,15}-[0-9]{1,8}$';
+$sistema->save();
+```
+
+<Warning>
+Changing a regex pattern does not retroactively validate existing references. Only new references will be validated against the updated pattern.
+</Warning>
+
+### Deactivate System
+
+```php
+$sistema = SistemaExterno::where('codigo', 'OLD_SYSTEM')->first();
+$sistema->activo = false;
+$sistema->save();
+```
+
+Deactivated systems:
+- Cannot have new references created
+- Existing references remain visible
+- Can be reactivated later
+
+## Reference Constraints
+
+### Uniqueness
+
+The database enforces uniqueness per entry-system-ID combination:
+
+```php
+// This will succeed
+ReferenciaExterna::create([
+    'entrada_id' => 1,
+    'sistema_externo_id' => 2,
+    'externo_id' => 'PROJ-123',
+]);
+
+// This will fail (duplicate)
+ReferenciaExterna::create([
+    'entrada_id' => 1,
+    'sistema_externo_id' => 2,
+    'externo_id' => 'PROJ-123',  // Same entrada + sistema + ID
+]);
+
+// This will succeed (different entry)
+ReferenciaExterna::create([
+    'entrada_id' => 2,
+    'sistema_externo_id' => 2,
+    'externo_id' => 'PROJ-123',
+]);
+```
+
+### Cascade Deletion
+
+References are automatically deleted when:
+- Parent entry is deleted
+- Parent system is deleted
+
+```sql
+FOREIGN KEY (entrada_id) 
+    REFERENCES entradas_bitacora(id) 
+    ON DELETE CASCADE
+```
+
+## Analytics and Reporting
+
+### Count References by System
+
+```php
+$stats = ReferenciaExterna::select('sistema_externo_id')
+    ->selectRaw('COUNT(*) as total')
+    ->with('sistema')
+    ->groupBy('sistema_externo_id')
+    ->get();
+
+foreach ($stats as $stat) {
+    echo "{$stat->sistema->nombre}: {$stat->total} references\n";
+}
+```
+
+### Find Entries Without References
+
+```php
+$entradasSinRefs = EntradaBitacora::doesntHave('referenciasExternas')
+    ->where('publicado', 1)
+    ->get();
+```
+
+### Most Referenced External IDs
+
+```php
+$topRefs = ReferenciaExterna::select('sistema_externo_id', 'externo_id')
+    ->selectRaw('COUNT(DISTINCT entrada_id) as entrada_count')
+    ->groupBy('sistema_externo_id', 'externo_id')
+    ->having('entrada_count', '>', 1)
+    ->orderByDesc('entrada_count')
+    ->with('sistema')
+    ->get();
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Use Specific Regex Patterns">
+    Create precise regex patterns that match your external system's ID format. This prevents invalid references and improves data quality.
+  </Accordion>
+  
+  <Accordion title="Document ID Formats">
+    Document the expected format in the system's description or admin notes so users know what format to use.
+  </Accordion>
+  
+  <Accordion title="Test Patterns Thoroughly">
+    Test regex patterns against valid and invalid examples before deploying to ensure they work as expected.
+  </Accordion>
+  
+  <Accordion title="Consider URL Building">
+    When configuring systems, think about how external URLs will be constructed. Consistent ID formats make URL building easier.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Operational Log" icon="book" href="/features/operational-log">
+    Learn about log entries
+  </Card>
+  <Card title="System Configuration" icon="gear" href="/admin/catalog-management">
+    Configure external systems
+  </Card>
+  <Card title="Creating Entries" icon="pen" href="/guides/creating-entries">
+    Add references to entries
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/external-systems">
+    View external systems API
+  </Card>
+</CardGroup>
